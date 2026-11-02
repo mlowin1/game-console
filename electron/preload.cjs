@@ -73,11 +73,87 @@ contextBridge.exposeInMainWorld('launcher', {
   syncEpic: () =>
     ipcRenderer.invoke('epic:sync'),
 
+  syncGog: () =>
+    ipcRenderer.invoke('gog:sync'),
+
+  connectGog: () =>
+    ipcRenderer.invoke('gog:connect'),
+
+  disconnectGog: () =>
+    ipcRenderer.invoke('gog:disconnect'),
+
   getEpicConnectionStatus: () =>
     ipcRenderer.invoke('epic:status'),
 
+  syncEa: () =>
+    ipcRenderer.invoke('ea:sync'),
+
+  installEaApp: () =>
+    ipcRenderer.invoke('ea:install-app'),
+
+  openEaApp: () =>
+    ipcRenderer.invoke('ea:open-app'),
+
+  setEaPlayMember: (enabled) =>
+    ipcRenderer.invoke('ea:set-play-member', enabled),
+
   getProviderSyncStatus: () =>
     ipcRenderer.invoke('providers:status'),
+
+  getAccountLinkStatus: () =>
+    ipcRenderer.invoke('account:get-status'),
+
+  beginAccountLink: () =>
+    ipcRenderer.invoke('account:begin-link'),
+
+  openAccountVerification: () =>
+    ipcRenderer.invoke('account:open-verification'),
+
+  cancelAccountLink: () =>
+    ipcRenderer.invoke('account:cancel-link'),
+
+  unlinkAccount: () =>
+    ipcRenderer.invoke('account:unlink'),
+
+  openStreamingService: (serviceId) =>
+    ipcRenderer.invoke('media:open-streaming-service', serviceId),
+
+  openJellyfin: (serverUrl) =>
+    ipcRenderer.invoke('media:open-jellyfin', serverUrl),
+
+  getJellyfinPlayerStatus: () =>
+    ipcRenderer.invoke('media:jellyfin-player-status'),
+
+  installJellyfinDesktop: () =>
+    ipcRenderer.invoke('media:install-jellyfin-desktop'),
+
+  getSpotifyStatus: () =>
+    ipcRenderer.invoke('media:spotify-status'),
+
+  installSpotify: () =>
+    ipcRenderer.invoke('media:install-spotify'),
+
+  getDiscordStatus: () =>
+    ipcRenderer.invoke('social:discord-status'),
+
+  installDiscord: () =>
+    ipcRenderer.invoke('social:discord-install'),
+
+  launchDiscord: () =>
+    ipcRenderer.invoke('social:discord-launch'),
+
+  getTailscaleStatus: () =>
+    ipcRenderer.invoke('vpn:tailscale-status'),
+
+  installTailscale: () =>
+    ipcRenderer.invoke('vpn:tailscale-install'),
+
+  connectTailscale: () =>
+    ipcRenderer.invoke('vpn:tailscale-connect'),
+
+  disconnectTailscale: () =>
+    ipcRenderer.invoke('vpn:tailscale-disconnect'),
+
 
   onLibraryChanged: (callback) => {
     const listener = () => callback()

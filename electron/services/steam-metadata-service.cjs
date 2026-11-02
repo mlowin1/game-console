@@ -214,18 +214,24 @@ async function getSteamMetadata(appId) {
   }
 }
 
+function normalizeTitle(value) {
+  return String(value)
+    .normalize('NFKD')
+    .replace(/[™®©]/g, '')
+    .replace(/[^\p{L}\p{N}]+/gu, ' ')
+    .trim()
+    .toLowerCase()
+}
+
 async function getSteamMetadataByTitle(title) {
   const url =
     `https://store.steampowered.com/api/storesearch/?term=${encodeURIComponent(title)}` +
     '&l=en&cc=US'
 
   const search = await getJson(url)
-  const normalizedTitle =
-    String(title).trim().toLowerCase()
+  const normalizedTitle = normalizeTitle(title)
   const match = (search.items ?? []).find(
-    (item) =>
-      String(item.name).trim().toLowerCase() ===
-      normalizedTitle
+    (item) => normalizeTitle(item.name) === normalizedTitle
   )
 
   return match

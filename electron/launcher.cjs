@@ -2,6 +2,8 @@ const { getDatabase } = require('./database/db.cjs')
 const { launchNative } = require('./launchers/native.cjs')
 const { launchSteam } = require('./launchers/steam.cjs')
 const { launchEpic } = require('./launchers/epic.cjs')
+const { launchEa } = require('./services/ea-service.cjs')
+const { launchGog } = require('./services/gog-service.cjs')
 const {
   createSession,
   updateSessionStatus,
@@ -115,6 +117,68 @@ function launchGame(gameId, lifecycle = {}) {
             sessionId,
           }
         }, source.install_path)
+      }
+
+      case 'ea': {
+        const sessionId = createSession(
+          gameId,
+          source.source_id
+        )
+
+        return launchEa(source.launch_target, {
+          onStarted: () => {
+            updateSessionStatus(sessionId, 'running')
+            lifecycle.onStarted?.()
+          },
+          onExited: () => {
+            endSession(sessionId)
+            lifecycle.onExited?.()
+          },
+          onFailed: () => {
+            updateSessionStatus(sessionId, 'failed')
+            lifecycle.onFailed?.()
+          },
+        }).then((result) => {
+          if (!result.success) {
+            updateSessionStatus(sessionId, 'failed')
+          }
+
+          return {
+            ...result,
+            sessionId,
+          }
+        })
+      }
+
+      case 'gog': {
+        const sessionId = createSession(
+          gameId,
+          source.source_id
+        )
+
+        return launchGog(source.store_game_id, {
+          onStarted: () => {
+            updateSessionStatus(sessionId, 'running')
+            lifecycle.onStarted?.()
+          },
+          onExited: () => {
+            endSession(sessionId)
+            lifecycle.onExited?.()
+          },
+          onFailed: () => {
+            updateSessionStatus(sessionId, 'failed')
+            lifecycle.onFailed?.()
+          },
+        }).then((result) => {
+          if (!result.success) {
+            updateSessionStatus(sessionId, 'failed')
+          }
+
+          return {
+            ...result,
+            sessionId,
+          }
+        })
       }
 
       case 'proton':

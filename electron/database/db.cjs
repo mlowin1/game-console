@@ -110,6 +110,11 @@ function initializeDatabase() {
       error TEXT
     );
 
+    CREATE TABLE IF NOT EXISTS app_settings (
+      key TEXT PRIMARY KEY,
+      value TEXT NOT NULL
+    );
+
     CREATE TABLE IF NOT EXISTS game_compatibility (
       game_id INTEGER PRIMARY KEY,
       verdict TEXT NOT NULL,

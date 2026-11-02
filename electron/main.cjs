@@ -1,6 +1,6 @@
 require('dotenv').config()
 
-const { app, BrowserWindow, ipcMain } = require('electron')
+const { app, BrowserWindow, ipcMain, safeStorage, shell } = require('electron')
 const path = require('path')
 const { initializeDatabase } = require('./database/db.cjs')
 const { seedDatabase } = require('./database/seed.cjs')
@@ -23,6 +23,7 @@ const {
 } = require('./services/game-metadata-service.cjs')
 const {
   getGameRuntimeStatus,
+  closeStaleSessions,
 } = require('./services/game-session-service.cjs')
 const {
   startController,
@@ -43,6 +44,63 @@ const {
 const {
   refreshCompatibility,
 } = require('./services/compatibility-service.cjs')
+const { AccountLinkService } = require('./services/account-link-service.cjs')
+const {
+  closeAllKiosks,
+  closeActiveKiosk,
+  getJellyfinPlayerStatus,
+  getSpotifyStatus,
+  installJellyfinDesktop,
+  installSpotify,
+  openJellyfin,
+  openStreamingService,
+} = require('./services/media-service.cjs')
+const { createTailscaleService } = require('./services/tailscale-service.cjs')
+const { getDiscordStatus, installDiscord, launchDiscord } = require('./services/discord-service.cjs')
+const eaService = require('./services/ea-service.cjs')
+const eaApp = require('./integrations/ea/ea-app.cjs')
+const gogService = require('./services/gog-service.cjs')
+
+// Shows GOG's own login page and resolves with the one-time code from its redirect.
+function openGogLogin(url, extractCode) {
+  return new Promise((resolve) => {
+    const loginWindow = new BrowserWindow({
+      width: 520,
+      height: 720,
+      parent: mainWindow && !mainWindow.isDestroyed() ? mainWindow : undefined,
+      title: 'Sign in to GOG',
+      autoHideMenuBar: true,
+      webPreferences: {
+        partition: 'persist:finalform-gog-login',
+        nodeIntegration: false,
+        contextIsolation: true,
+        sandbox: true,
+      },
+    })
+    let settled = false
+
+    const finish = (code) => {
+      if (settled) return
+      settled = true
+      resolve(code)
+      if (!loginWindow.isDestroyed()) loginWindow.close()
+    }
+    const inspect = (event, targetUrl) => {
+      const code = extractCode(targetUrl)
+      if (code) {
+        event.preventDefault()
+        finish(code)
+      }
+    }
+
+    loginWindow.webContents.on('will-redirect', (event, targetUrl) => inspect(event, targetUrl))
+    loginWindow.webContents.on('will-navigate', (event, targetUrl) => inspect(event, targetUrl))
+    loginWindow.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
+    loginWindow.on('closed', () => finish(null))
+    loginWindow.loadURL(url)
+  })
+}
+const { createDiscordControllerBridge } = require('./services/discord-controller-bridge.cjs')
 
 const {
   getSteamGridArtworkOptions,
@@ -61,6 +119,7 @@ const {
 )
 
 let mainWindow = null
+let discordBridge = null
 
 function refreshCompatibilityInBackground() {
   refreshCompatibility()
@@ -80,11 +139,56 @@ function refreshCompatibilityInBackground() {
     })
 }
 
+async function syncStartupLibraryInBackground() {
+  try {
+    const ownedGames = await getOwnedSteamGames()
+    const ownedResult = importOwnedSteamGames(ownedGames)
+    recordProviderSync('steam', {
+      success: true,
+      gameCount: ownedResult.total,
+    })
+    console.log(
+      `Steam owned library sync: ${ownedResult.total} total, ${ownedResult.added} added, ${ownedResult.updated} updated`
+    )
+  } catch (error) {
+    recordProviderSync('steam', {
+      success: false,
+      error: error.message,
+    })
+    console.error('Steam owned library sync failed:', error)
+  }
+
+  try {
+    const steamResult = syncSteam()
+    if (steamResult.found) {
+      console.log(`Startup Steam sync: ${steamResult.games.length} game(s)`)
+    }
+  } catch (error) {
+    console.error('Steam startup sync failed:', error)
+  }
+
+  try {
+    const metadataResult = await refreshSteamMetadata()
+    console.log(
+      `Startup metadata refresh: ${metadataResult.updated} updated, ${metadataResult.failed} failed`
+    )
+  } catch (error) {
+    console.error('Startup metadata refresh failed:', error)
+  }
+
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    mainWindow.webContents.send('library:changed')
+  }
+  refreshCompatibilityInBackground()
+}
+
 function createWindow() {
   mainWindow = new BrowserWindow({
     title: 'FinalForm',
     width: 1280,
     height: 720,
+    icon: path.join(__dirname, '../public/finalform-icon-256.png'),
+    show: true,
 
     backgroundColor: '#111111',
 
@@ -112,6 +216,12 @@ function createWindow() {
    * appearing in the console UI.
    */
   mainWindow.setMenuBarVisibility(false)
+
+  mainWindow.once('ready-to-show', () => {
+    if (!mainWindow || mainWindow.isDestroyed()) return
+    mainWindow.show()
+    mainWindow.focus()
+  })
 
   if (CONSOLE_MODE) {
     mainWindow.maximize()
@@ -170,61 +280,58 @@ function createWindow() {
 app.whenReady().then(async () => {
   initializeDatabase()
   seedDatabase()
+  closeStaleSessions()
 
-  try {
-    const ownedGames =
-      await getOwnedSteamGames()
+  const accountLinkService = new AccountLinkService({
+    safeStorage,
+    tokenPath: path.join(app.getPath('userData'), 'account-credential.json'),
+    accountUrl: process.env.FINALFORM_ACCOUNT_URL || 'http://localhost:3001',
+    openExternal: (url) => shell.openExternal(url),
+  })
 
-    const ownedResult =
-      importOwnedSteamGames(ownedGames)
+  ipcMain.handle('account:get-status', () => accountLinkService.getStatus())
+  ipcMain.handle('account:begin-link', () => accountLinkService.beginLink())
+  ipcMain.handle('account:open-verification', () => accountLinkService.openVerificationPage())
+  ipcMain.handle('account:cancel-link', () => accountLinkService.cancelLink())
+  ipcMain.handle('account:unlink', () => accountLinkService.unlink())
 
-    recordProviderSync('steam', {
-      success: true,
-      gameCount: ownedResult.total,
+  const tailscaleService = createTailscaleService({
+    openExternal: (url) => shell.openExternal(url),
+  })
+
+  ipcMain.handle('media:open-streaming-service', (_event, id) =>
+    openStreamingService(id)
+  )
+  ipcMain.handle('media:open-jellyfin', (_event, url) =>
+    openJellyfin(url)
+  )
+  ipcMain.handle('media:jellyfin-player-status', () => getJellyfinPlayerStatus())
+  ipcMain.handle('media:install-jellyfin-desktop', () => installJellyfinDesktop())
+  ipcMain.handle('media:spotify-status', () => getSpotifyStatus())
+  ipcMain.handle('media:install-spotify', () => installSpotify())
+  ipcMain.handle('social:discord-status', () => getDiscordStatus())
+  ipcMain.handle('social:discord-install', () => installDiscord())
+  ipcMain.handle('social:discord-launch', () => launchDiscord())
+  ipcMain.handle('vpn:tailscale-status', () => tailscaleService.getStatus())
+  ipcMain.handle('vpn:tailscale-install', () => tailscaleService.install())
+  ipcMain.handle('vpn:tailscale-connect', () => tailscaleService.connect())
+  ipcMain.handle('vpn:tailscale-disconnect', () => tailscaleService.disconnect())
+
+    discordBridge = createDiscordControllerBridge({
+      isLauncherFocused: () =>
+        Boolean(mainWindow && !mainWindow.isDestroyed() && mainWindow.isFocused()),
+      onMenu: restoreLauncherWindow,
     })
-
-    console.log(
-      `Steam owned library sync: ${ownedResult.total} total, ${ownedResult.added} added, ${ownedResult.updated} updated`
-    )
-  } catch (error) {
-    recordProviderSync('steam', {
-      success: false,
-      error: error.message,
-    })
-    console.error(
-      'Steam owned library sync failed:',
-      error
-    )
-  }
-
-  try {
-    const steamResult = syncSteam()
-
-    if (steamResult.found) {
-      console.log(
-        `Startup Steam sync: ${steamResult.games.length} game(s)`
-      )
-    }
-  } catch (error) {
-    console.error('Steam startup sync failed:', error)
-  }
-
-  try {
-    const metadataResult =
-      await refreshSteamMetadata()
-
-    console.log(
-      `Startup metadata refresh: ${metadataResult.updated} updated, ${metadataResult.failed} failed`
-    )
-  } catch (error) {
-    console.error(
-      'Startup metadata refresh failed:',
-      error
-    )
-  }
 
     startController({
-      onCommand: (command) => {
+      onCommand: async (command) => {
+        if (command === 'back' && closeActiveKiosk()) {
+          restoreLauncherWindow()
+          return
+        }
+
+        if (await discordBridge.handleCommand(command)) return
+
         if (
           mainWindow &&
           !mainWindow.isDestroyed()
@@ -491,6 +598,67 @@ app.whenReady().then(async () => {
       }
     })
 
+    ipcMain.handle('ea:sync', async () => {
+      try {
+        const result = eaService.syncEa()
+        recordProviderSync('ea', { success: true, gameCount: result.found })
+        try {
+          await refreshSteamMetadata({ store: 'ea' })
+        } catch (error) {
+          console.warn('EA metadata refresh failed:', error.message)
+        }
+        refreshCompatibilityInBackground()
+        return { success: true, ...result, games: [] }
+      } catch (error) {
+        recordProviderSync('ea', { success: false, error: error.message })
+        console.error('EA sync failed:', error)
+        return { success: false, found: 0, games: [], error: error.message }
+      }
+    })
+
+    ipcMain.handle('ea:status', () => eaService.getEaConnectionStatus())
+    ipcMain.handle('ea:install-app', async () => {
+      try {
+        await eaApp.installEaApp()
+        return { success: true }
+      } catch (error) {
+        return { success: false, error: error.message }
+      }
+    })
+    ipcMain.handle('ea:open-app', () => eaApp.openEaApp())
+    ipcMain.handle('ea:set-play-member', (_event, enabled) =>
+      eaService.setEaPlayEnabled(enabled === true)
+    )
+
+    ipcMain.handle('gog:sync', async () => {
+      try {
+        const result = await gogService.syncGog()
+        recordProviderSync('gog', { success: true, gameCount: result.found })
+        try {
+          await refreshSteamMetadata({ store: 'gog' })
+        } catch (error) {
+          console.warn('GOG metadata refresh failed:', error.message)
+        }
+        refreshCompatibilityInBackground()
+        return { success: true, ...result }
+      } catch (error) {
+        recordProviderSync('gog', { success: false, error: error.message })
+        console.error('GOG sync failed:', error.message)
+        return { success: false, found: 0, error: error.message }
+      }
+    })
+
+    ipcMain.handle('gog:connect', async () => {
+      try {
+        await gogService.connectGog(openGogLogin)
+        return { success: true }
+      } catch (error) {
+        return { success: false, error: error.message }
+      }
+    })
+
+    ipcMain.handle('gog:disconnect', () => gogService.disconnectGog())
+
     ipcMain.handle('epic:status', async () => {
       return await getEpicConnectionStatus()
     })
@@ -498,6 +666,8 @@ app.whenReady().then(async () => {
     ipcMain.handle('providers:status', async () => {
       const syncStatus = getProviderSyncStatus()
       const epicConnection = await getEpicConnectionStatus()
+      const eaConnection = eaService.getEaConnectionStatus()
+      const gogConnection = gogService.getGogConnectionStatus()
 
       return {
         steam: {
@@ -512,6 +682,22 @@ app.whenReady().then(async () => {
           configured: epicConnection.available,
           connected: epicConnection.connected,
           error: epicConnection.error ?? syncStatus.epic.error,
+        },
+        ea: {
+          ...syncStatus.ea,
+          configured: eaConnection.available,
+          connected: eaConnection.connected,
+          error: eaConnection.error ?? syncStatus.ea.error,
+          installing: eaConnection.installing,
+          installMessage: eaConnection.installMessage,
+          eaPlay: eaConnection.eaPlay,
+        },
+        gog: {
+          ...syncStatus.gog,
+          configured: gogConnection.available,
+          connected: gogConnection.connected,
+          error: gogConnection.error ?? syncStatus.gog.error,
+          username: gogConnection.username,
         },
       }
     })
@@ -540,7 +726,7 @@ app.whenReady().then(async () => {
     )
 
   createWindow()
-  refreshCompatibilityInBackground()
+  void syncStartupLibraryInBackground()
 
 function restoreLauncherWindow() {
   if (!mainWindow || mainWindow.isDestroyed()) {
@@ -568,3 +754,15 @@ app.on('window-all-closed', () => {
     app.quit()
   }
 })
+
+app.on('before-quit', () => {
+  discordBridge?.stop()
+  closeAllKiosks()
+})
+
+for (const signal of ['SIGINT', 'SIGTERM']) {
+  process.once(signal, () => {
+    closeAllKiosks()
+    app.quit()
+  })
+}

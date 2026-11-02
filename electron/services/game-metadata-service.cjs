@@ -14,6 +14,7 @@ const {
 const {
   getSteamGridArtwork,
   getSteamGridArtworkByName,
+  getSteamGridHeroByName,
 } = require('./steamgriddb-service.cjs')
 
 /*
@@ -57,7 +58,7 @@ async function refreshSteamMetadata({
       FROM game_sources gs
       JOIN games g
         ON g.id = gs.game_id
-      WHERE gs.store IN ('steam', 'epic')
+      WHERE gs.store IN ('steam', 'epic', 'ea', 'gog')
         ${storeFilter}
     `).all(...storeParams)
   } else {
@@ -80,7 +81,7 @@ async function refreshSteamMetadata({
       FROM game_sources gs
       JOIN games g
         ON g.id = gs.game_id
-      WHERE gs.store IN ('steam', 'epic')
+      WHERE gs.store IN ('steam', 'epic', 'ea', 'gog')
         ${storeFilter}
         AND (
           g.metadata_refreshed_at IS NULL
@@ -151,6 +152,16 @@ async function refreshSteamMetadata({
             error.message
           )
         }
+      } else if (source.store === 'ea' || source.store === 'gog') {
+        // EA and GOG are matched by title on the Steam storefront.
+        try {
+          metadata = await getSteamMetadataByTitle(source.title)
+        } catch (error) {
+          console.warn(
+            `EA metadata unavailable for ${source.title}:`,
+            error.message
+          )
+        }
       } else {
         try {
           metadata =
@@ -198,10 +209,18 @@ async function refreshSteamMetadata({
         source.cover_image ??
         null
 
-      const heroImage =
+      let heroImage =
         metadata?.heroImage ??
         source.hero_image ??
         null
+
+      if (!heroImage && source.store !== 'steam' && source.store !== 'epic') {
+        try {
+          heroImage = await getSteamGridHeroByName(source.title)
+        } catch (error) {
+          console.warn(`SteamGridDB hero failed for ${source.title}:`, error.message)
+        }
+      }
 
       const logoImage =
         metadata?.logoImage ??
@@ -227,7 +246,7 @@ async function refreshSteamMetadata({
       if (!coverImage) {
         try {
           const gridArtwork =
-            source.store === 'epic'
+            source.store !== 'steam'
               ? await getSteamGridArtworkByName(
                   source.title
                 )

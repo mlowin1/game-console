@@ -157,6 +157,21 @@ async function getSteamGridArtwork(appId) {
   }
 }
 
+async function getHeroForGame(gameId) {
+  const response = await getJson(
+    `/heroes/game/${encodeURIComponent(gameId)}?types=static`
+  )
+
+  if (!response.success || !Array.isArray(response.data)) return null
+
+  return response.data.find((hero) => hero.url)?.url ?? null
+}
+
+async function getSteamGridHeroByName(name) {
+  const game = await getGameByName(name)
+  return game ? getHeroForGame(game.id) : null
+}
+
 async function getSteamGridArtworkByName(name) {
   const game = await getGameByName(name)
 
@@ -258,6 +273,7 @@ module.exports = {
   getGridForGame,
   getSteamGridArtwork,
   getSteamGridArtworkByName,
+  getSteamGridHeroByName,
   getGridOptionsForGame,
   getSteamGridArtworkOptions,
   getSteamGridArtworkOptionsByName,

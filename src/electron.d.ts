@@ -139,7 +139,7 @@ declare global {
   }
 
   interface ProviderSyncStatus {
-    store: 'steam' | 'epic'
+    store: 'steam' | 'epic' | 'ea' | 'gog'
     syncState: 'never' | 'connected' | 'error'
     lastAttemptAt: string | null
     lastSuccessAt: string | null
@@ -147,6 +147,60 @@ declare global {
     error: string | null
     configured: boolean
     connected: boolean
+    installing?: boolean
+    installMessage?: string | null
+    eaPlay?: boolean
+    username?: string | null
+  }
+
+  interface AccountLinkStatus {
+    status: 'loading' | 'unlinked' | 'pending' | 'linked' | 'error'
+    userCode?: string
+    verificationUrl?: string
+    expiresAt?: number
+    user?: {
+      id: string
+      email: string
+      display_name: string
+      email_verified: boolean
+    }
+    message?: string | null
+  }
+
+  type StreamingServiceId =
+    | 'netflix'
+    | 'prime-video'
+    | 'disney-plus'
+    | 'youtube'
+    | 'hulu'
+    | 'max'
+    | 'apple-tv'
+    | 'peacock'
+    | 'paramount-plus'
+    | 'spotify'
+
+  interface TailscaleStatus {
+    installed: boolean
+    connected: boolean
+    backendState: string
+    tailnet: string | null
+    deviceName: string | null
+    authUrl?: string
+    message: string | null
+    installing?: boolean
+    installMessage?: string | null
+  }
+
+  interface SpotifyStatus {
+    installed: boolean
+    installing: boolean
+    installMessage: string | null
+  }
+
+  interface DiscordStatus {
+    installed: boolean
+    installing: boolean
+    installMessage: string | null
   }
 
   interface Window {
@@ -238,11 +292,87 @@ declare global {
       getEpicConnectionStatus: () =>
         Promise<EpicConnectionStatus>
 
+      syncEa: () => Promise<SteamSyncResult>
+
+      installEaApp: () => Promise<{ success: boolean; error?: string }>
+
+      openEaApp: () => Promise<{ success: boolean; error?: string }>
+
+      setEaPlayMember: (enabled: boolean) => Promise<boolean>
+
+      syncGog: () =>
+        Promise<{ success: boolean; found: number; added?: number; installed?: number; error?: string }>
+
+      connectGog: () => Promise<{ success: boolean; error?: string }>
+
+      disconnectGog: () => Promise<{ success: boolean }>
+
       getProviderSyncStatus: () =>
         Promise<{
           steam: ProviderSyncStatus
           epic: ProviderSyncStatus
+          ea: ProviderSyncStatus
+          gog: ProviderSyncStatus
         }>
+
+      getAccountLinkStatus: () => Promise<AccountLinkStatus>
+
+      beginAccountLink: () => Promise<AccountLinkStatus>
+
+      openAccountVerification: () => Promise<{ success: boolean }>
+
+      cancelAccountLink: () => Promise<AccountLinkStatus>
+
+      unlinkAccount: () => Promise<{
+        status: 'unlinked'
+        remoteRevoked: boolean
+      }>
+
+      openStreamingService: (serviceId: StreamingServiceId) => Promise<{
+        player: 'desktop' | 'kiosk'
+        url: string
+      }>
+
+      openJellyfin: (serverUrl?: string) => Promise<{
+        player: 'desktop' | 'flatpak'
+        url: string | null
+      }>
+
+      getJellyfinPlayerStatus: () => Promise<{
+        installed: boolean
+        installing: boolean
+      }>
+
+      installJellyfinDesktop: () => Promise<{
+        installed: boolean
+        player?: 'native' | 'flatpak'
+        alreadyInstalled: boolean
+      }>
+
+      getSpotifyStatus: () => Promise<SpotifyStatus>
+
+      installSpotify: () => Promise<{
+        installed: boolean
+        alreadyInstalled: boolean
+      }>
+
+      getDiscordStatus: () => Promise<DiscordStatus>
+
+      installDiscord: () => Promise<{
+        installed: boolean
+        alreadyInstalled: boolean
+      }>
+
+      launchDiscord: () => Promise<{ launched: boolean }>
+
+      getTailscaleStatus: () => Promise<TailscaleStatus>
+
+      installTailscale: () => Promise<TailscaleStatus>
+
+      connectTailscale: () => Promise<TailscaleStatus>
+
+      disconnectTailscale: () => Promise<TailscaleStatus>
+
 
       getGameRuntimeStatus: (
         gameId: number

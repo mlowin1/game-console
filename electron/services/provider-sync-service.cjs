@@ -71,7 +71,7 @@ function getProviderSyncStatus() {
   `).all()
   const byStore = new Map(rows.map((row) => [row.store, row]))
 
-  return Object.fromEntries(['steam', 'epic'].map((store) => {
+  return Object.fromEntries(['steam', 'epic', 'ea', 'gog'].map((store) => {
     const row = byStore.get(store)
     return [store, {
       store,

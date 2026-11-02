@@ -11,6 +11,8 @@ import {
   CircleCheck,
   Clock3,
   Download,
+  ExternalLink,
+  Film,
   Gamepad2,
   Grid2X2,
   HardDrive,
@@ -20,6 +22,7 @@ import {
   Link2,
   List,
   Monitor,
+  Network,
   Play,
   RefreshCw,
   Search,
@@ -29,7 +32,9 @@ import {
   Sparkles,
   Store,
   TriangleAlert,
+  Tv,
   UserRound,
+  UsersRound,
 } from 'lucide-react'
 import {
   siBattledotnet,
@@ -41,7 +46,7 @@ import {
   siSteam,
   siUbisoft,
 } from 'simple-icons'
-import logoMark from './assets/finalform-mark.svg'
+import logoMark from './assets/finalform-icon.png'
 import './App.css'
 
 type Direction =
@@ -70,6 +75,8 @@ type HubView =
   | 'home'
   | 'library'
   | 'store'
+  | 'media'
+  | 'social'
   | 'downloads'
   | 'account'
   | 'settings'
@@ -80,6 +87,8 @@ type LibraryFilter =
   | 'not-installed'
   | 'steam'
   | 'epic'
+  | 'ea'
+  | 'gog'
 
 type SettingsTab =
   | 'account'
@@ -90,21 +99,50 @@ type SettingsTab =
   | 'game'
   | 'system'
 
+const streamingServices: { id: StreamingServiceId; label: string; mark: string }[] = [
+  { id: 'netflix', label: 'Netflix', mark: 'N' },
+  { id: 'prime-video', label: 'Prime Video', mark: 'prime' },
+  { id: 'disney-plus', label: 'Disney+', mark: 'D+' },
+  { id: 'youtube', label: 'YouTube', mark: 'play' },
+  { id: 'hulu', label: 'Hulu', mark: 'hulu' },
+  { id: 'max', label: 'Max', mark: 'M' },
+  { id: 'apple-tv', label: 'Apple TV+', mark: 'tv+' },
+  { id: 'peacock', label: 'Peacock', mark: 'P' },
+  { id: 'paramount-plus', label: 'Paramount+', mark: 'P+' },
+  { id: 'spotify', label: 'Spotify', mark: 'S' },
+]
+
+type StoreId = 'steam' | 'epic' | 'ea' | 'gog'
+
+const hasStore = (game: { stores: string }, store: StoreId) =>
+  game.stores.split(',').includes(store)
+
+const storeLabels: Record<StoreId, string> = {
+  steam: 'Steam',
+  epic: 'Epic Games',
+  ea: 'EA',
+  gog: 'GOG',
+}
+
+function storeLabel(store: string) {
+  return storeLabels[store as StoreId] ?? store
+}
+
 function PlatformLogo({
   store,
   className = '',
 }: {
-  store: 'steam' | 'epic'
+  store: StoreId
   className?: string
 }) {
-  const icon = store === 'steam' ? siSteam : siEpicgames
+  const icon = store === 'steam' ? siSteam : store === 'ea' ? siEa : store === 'gog' ? siGogdotcom : siEpicgames
 
   return (
     <svg
       className={className}
       viewBox="0 0 24 24"
       role="img"
-      aria-label={store === 'steam' ? 'Steam' : 'Epic Games'}
+      aria-label={storeLabel(store)}
     >
       <path d={icon.path} />
     </svg>
@@ -114,8 +152,6 @@ function PlatformLogo({
 const upcomingStores = [
   { id: 'xbox', label: 'Xbox', note: 'Includes Game Pass', icon: null, initial: 'X' },
   { id: 'playstation', label: 'PlayStation', note: 'PlayStation Network', icon: siPlaystation, initial: 'P' },
-  { id: 'gog', label: 'GOG', note: 'DRM-free library', icon: siGogdotcom, initial: 'G' },
-  { id: 'ea', label: 'EA app', note: 'EA Play included', icon: siEa, initial: 'E' },
   { id: 'ubisoft', label: 'Ubisoft Connect', note: 'Ubisoft+ included', icon: siUbisoft, initial: 'U' },
   { id: 'battlenet', label: 'Battle.net', note: 'Blizzard games', icon: siBattledotnet, initial: 'B' },
   { id: 'nintendo', label: 'Nintendo', note: 'Nintendo account', icon: null, initial: 'N' },
@@ -183,6 +219,14 @@ function preferredStoreName(game: GameDetails | null) {
     return 'Legendary'
   }
 
+  if (source?.store === 'ea') {
+    return 'EA app'
+  }
+
+  if (source?.store === 'gog') {
+    return 'GOG'
+  }
+
   if (source?.store === 'steam') {
     return 'Steam'
   }
@@ -241,7 +285,64 @@ function App() {
     useState<{
       steam: ProviderSyncStatus | null
       epic: ProviderSyncStatus | null
-    }>({ steam: null, epic: null })
+      ea: ProviderSyncStatus | null
+      gog: ProviderSyncStatus | null
+    }>({ steam: null, epic: null, ea: null, gog: null })
+
+  const [syncingEa, setSyncingEa] =
+    useState(false)
+
+  const [eaBusy, setEaBusy] =
+    useState(false)
+
+  const [syncingGog, setSyncingGog] =
+    useState(false)
+
+  const [gogBusy, setGogBusy] =
+    useState(false)
+
+  const [accountLinkStatus, setAccountLinkStatus] =
+    useState<AccountLinkStatus>({ status: 'loading' })
+
+  const [accountLinkBusy, setAccountLinkBusy] =
+    useState(false)
+
+  const [spotifyStatus, setSpotifyStatus] =
+    useState<SpotifyStatus | null>(null)
+
+  const [spotifyInstallBusy, setSpotifyInstallBusy] =
+    useState(false)
+
+  const [discordStatus, setDiscordStatus] =
+    useState<DiscordStatus | null>(null)
+
+  const [discordBusy, setDiscordBusy] =
+    useState(false)
+
+  const [socialMessage, setSocialMessage] =
+    useState<string | null>(null)
+
+  const [jellyfinPlayerStatus, setJellyfinPlayerStatus] =
+    useState<{ installed: boolean; installing: boolean } | null>(null)
+
+  const [jellyfinInstallBusy, setJellyfinInstallBusy] =
+    useState(false)
+
+  const [mediaMessage, setMediaMessage] =
+    useState<string | null>(null)
+
+  const [tailscaleStatus, setTailscaleStatus] =
+    useState<TailscaleStatus>({
+      installed: false,
+      connected: false,
+      backendState: 'Checking',
+      tailnet: null,
+      deviceName: null,
+      message: 'Checking Tailscale status…',
+    })
+
+  const [tailscaleBusy, setTailscaleBusy] =
+    useState(false)
 
   const [games, setGames] =
     useState<Game[]>([])
@@ -456,6 +557,71 @@ function App() {
     }
   }, [])
 
+  useEffect(() => {
+    if (activeView !== 'settings' || settingsTab !== 'system') return
+
+    let cancelled = false
+    async function refreshTailscaleStatus() {
+      try {
+        const status = await window.launcher.getTailscaleStatus()
+        if (!cancelled) setTailscaleStatus(status)
+      } catch (error) {
+        if (!cancelled) {
+          setTailscaleStatus((current) => ({
+            ...current,
+            message: error instanceof Error ? error.message : 'Tailscale status unavailable.',
+          }))
+        }
+      }
+    }
+
+    refreshTailscaleStatus()
+    const interval = window.setInterval(refreshTailscaleStatus, tailscaleBusy ? 1500 : 10000)
+    return () => {
+      cancelled = true
+      window.clearInterval(interval)
+    }
+  }, [activeView, settingsTab, tailscaleBusy])
+
+  useEffect(() => {
+    let cancelled = false
+    window.launcher.getJellyfinPlayerStatus()
+      .then((status) => {
+        if (!cancelled) setJellyfinPlayerStatus(status)
+      })
+      .catch((error) => {
+        console.error('Failed to check Jellyfin Media Player:', error)
+        if (!cancelled) setJellyfinPlayerStatus({ installed: false, installing: false })
+      })
+    return () => { cancelled = true }
+  }, [])
+
+  useEffect(() => {
+    let cancelled = false
+    window.launcher.getSpotifyStatus()
+      .then((status) => {
+        if (!cancelled) setSpotifyStatus(status)
+      })
+      .catch((error) => {
+        console.error('Failed to check Spotify:', error)
+        if (!cancelled) setSpotifyStatus({ installed: false, installing: false, installMessage: null })
+      })
+    return () => { cancelled = true }
+  }, [])
+
+  useEffect(() => {
+    let cancelled = false
+    window.launcher.getDiscordStatus()
+      .then((status) => {
+        if (!cancelled) setDiscordStatus(status)
+      })
+      .catch((error) => {
+        console.error('Failed to check Discord:', error)
+        if (!cancelled) setDiscordStatus({ installed: false, installing: false, installMessage: null })
+      })
+    return () => { cancelled = true }
+  }, [])
+
   /*
    * Artwork picker state.
    */
@@ -652,6 +818,32 @@ function App() {
         console.error('Failed to refresh games:', error)
       })
     })
+  }, [])
+
+  useEffect(() => {
+    let cancelled = false
+
+    async function refreshAccountLinkStatus() {
+      try {
+        const status = await window.launcher.getAccountLinkStatus()
+        if (!cancelled) setAccountLinkStatus(status)
+      } catch (error) {
+        if (!cancelled) {
+          setAccountLinkStatus({
+            status: 'error',
+            message: error instanceof Error ? error.message : 'Account status unavailable.',
+          })
+        }
+      }
+    }
+
+    refreshAccountLinkStatus()
+    const interval = window.setInterval(refreshAccountLinkStatus, 2000)
+
+    return () => {
+      cancelled = true
+      window.clearInterval(interval)
+    }
   }, [])
 
   useEffect(() => {
@@ -2433,8 +2625,10 @@ function App() {
   }
 
   const installedGames = games.filter((game) => game.installed)
-  const epicGames = games.filter((game) => game.stores.includes('epic'))
-  const steamGames = games.filter((game) => game.stores.includes('steam'))
+  const epicGames = games.filter((game) => hasStore(game, 'epic'))
+  const eaGames = games.filter((game) => hasStore(game, 'ea'))
+  const gogGames = games.filter((game) => hasStore(game, 'gog'))
+  const steamGames = games.filter((game) => hasStore(game, 'steam'))
   const lastPlayedGames = [...games]
     .filter((game) => game.last_played_at)
     .sort((left, right) =>
@@ -2454,8 +2648,10 @@ function App() {
     .filter((game) => {
       if (libraryFilter === 'installed' && !game.installed) return false
       if (libraryFilter === 'not-installed' && game.installed) return false
-      if (libraryFilter === 'steam' && !game.stores.includes('steam')) return false
-      if (libraryFilter === 'epic' && !game.stores.includes('epic')) return false
+      if (libraryFilter === 'steam' && !hasStore(game, 'steam')) return false
+      if (libraryFilter === 'epic' && !hasStore(game, 'epic')) return false
+      if (libraryFilter === 'ea' && !hasStore(game, 'ea')) return false
+      if (libraryFilter === 'gog' && !hasStore(game, 'gog')) return false
       return game.title.toLowerCase().includes(librarySearch.trim().toLowerCase())
     })
     .sort((left, right) => {
@@ -2473,6 +2669,8 @@ function App() {
     { id: 'home' as const, label: 'Home', icon: House },
     { id: 'library' as const, label: 'Library', icon: Library },
     { id: 'store' as const, label: 'Store', icon: Store },
+    { id: 'media' as const, label: 'Media', icon: Tv },
+    { id: 'social' as const, label: 'Social', icon: UsersRound },
     { id: 'downloads' as const, label: 'Downloads', icon: Download },
     { id: 'account' as const, label: 'Account', icon: UserRound },
     { id: 'settings' as const, label: 'Settings', icon: Settings },
@@ -2482,6 +2680,8 @@ function App() {
     const providers = [
       { store: 'steam', label: 'Steam', count: steamGames.length },
       { store: 'epic', label: 'Epic Games', count: epicGames.length },
+      { store: 'ea', label: 'EA', count: eaGames.length },
+      { store: 'gog', label: 'GOG', count: gogGames.length },
     ]
 
     return (
@@ -2532,7 +2732,7 @@ function App() {
               }}
             >
               <span className={`provider-mark ${provider.store}`}>
-                <PlatformLogo store={provider.store as 'steam' | 'epic'} />
+                <PlatformLogo store={provider.store as StoreId} />
               </span>
               <span>{provider.label}</span>
               <span className="provider-count">{provider.count}</span>
@@ -2630,6 +2830,93 @@ function App() {
     }
   }
 
+  async function syncEaLibrary() {
+    setSyncingEa(true)
+    setLibraryMessage(null)
+
+    try {
+      const result = await window.launcher.syncEa()
+      setProviderSyncStatuses(await window.launcher.getProviderSyncStatus())
+      if (!result.success) {
+        setLibraryMessage(result.error ?? 'EA library sync failed.')
+        return
+      }
+
+      setGames(await window.launcher.getGames())
+      setLibraryMessage(`EA library refreshed: ${result.found} installed games found.`)
+    } catch (error) {
+      setLibraryMessage(error instanceof Error ? error.message : 'EA library sync failed.')
+    } finally {
+      setSyncingEa(false)
+    }
+  }
+
+  async function runEaAction(action: () => Promise<{ success: boolean; error?: string }>) {
+    setEaBusy(true)
+    setLibraryMessage(null)
+
+    try {
+      const result = await action()
+      if (!result.success) setLibraryMessage(result.error ?? 'EA action failed.')
+    } catch (error) {
+      setLibraryMessage(error instanceof Error ? error.message : 'EA action failed.')
+    } finally {
+      setProviderSyncStatuses(await window.launcher.getProviderSyncStatus())
+      setEaBusy(false)
+    }
+  }
+
+  async function syncGogLibrary() {
+    setSyncingGog(true)
+    setLibraryMessage(null)
+
+    try {
+      const result = await window.launcher.syncGog()
+      setProviderSyncStatuses(await window.launcher.getProviderSyncStatus())
+      if (!result.success) {
+        setLibraryMessage(result.error ?? 'GOG library sync failed.')
+        return
+      }
+
+      setGames(await window.launcher.getGames())
+      setLibraryMessage(`GOG library refreshed: ${result.found} games.`)
+    } catch (error) {
+      setLibraryMessage(error instanceof Error ? error.message : 'GOG library sync failed.')
+    } finally {
+      setSyncingGog(false)
+    }
+  }
+
+  async function connectGogAccount() {
+    setGogBusy(true)
+    setLibraryMessage(null)
+
+    try {
+      const result = await window.launcher.connectGog()
+      if (!result.success) {
+        setLibraryMessage(result.error ?? 'GOG sign-in failed.')
+        return
+      }
+      setProviderSyncStatuses(await window.launcher.getProviderSyncStatus())
+      await syncGogLibrary()
+    } catch (error) {
+      setLibraryMessage(error instanceof Error ? error.message : 'GOG sign-in failed.')
+    } finally {
+      setProviderSyncStatuses(await window.launcher.getProviderSyncStatus())
+      setGogBusy(false)
+    }
+  }
+
+  async function disconnectGogAccount() {
+    setGogBusy(true)
+    try {
+      await window.launcher.disconnectGog()
+      setProviderSyncStatuses(await window.launcher.getProviderSyncStatus())
+    } finally {
+      setGogBusy(false)
+    }
+  }
+
   async function syncSteamLibrary() {
     setSyncingSteam(true)
     setLibraryMessage(null)
@@ -2700,8 +2987,8 @@ function App() {
       selectedGame.id
 
     const isActionBusy =
-      actionState === 'installing' ||
-      actionState === 'uninstalling' ||
+      (actionState === 'installing' && isInstalling) ||
+      (actionState === 'uninstalling' && isUninstalling) ||
       actionState === 'launching'
 
     return (
@@ -2745,11 +3032,11 @@ function App() {
 
                 <div className="featured-platforms">
                   {[...new Set(selectedGame.sources.filter((source) => source.owned).map((source) => source.store))]
-                    .filter((store): store is 'steam' | 'epic' => store === 'steam' || store === 'epic')
+                    .filter((store): store is StoreId => store === 'steam' || store === 'epic' || store === 'ea' || store === 'gog')
                     .map((store) => (
                       <span className="platform-pill" key={store}>
                         <PlatformLogo store={store} className="pill-logo" />
-                        {store === 'epic' ? 'Epic Games' : 'Steam'}
+                        {storeLabel(store)}
                       </span>
                     ))}
                   {installedSource && <span className="platform-pill ready"><CircleCheck size={13} /> Installed</span>}
@@ -2809,8 +3096,7 @@ function App() {
                     : 'Play'}
           </button>
 
-          {(isInstalling ||
-            actionState === 'installing') && (
+          {isInstalling && (
             <div className="install-progress">
               <div className="install-progress-header">
                 <span>
@@ -2862,8 +3148,7 @@ function App() {
                   openUninstallConfirmation
                 }
               >
-                {isUninstalling ||
-                actionState === 'uninstalling'
+                {isUninstalling
                   ? 'Uninstalling...'
                   : 'Uninstall'}
               </button>
@@ -2917,7 +3202,7 @@ function App() {
                   {(source.store === 'steam' || source.store === 'epic') && (
                     <PlatformLogo store={source.store} className="owned-logo" />
                   )}
-                  <strong>{source.store === 'epic' ? 'Epic Games' : source.store === 'steam' ? 'Steam' : source.store}</strong>
+                  <strong>{storeLabel(source.store)}</strong>
                   <span>
                     {source.install_state === 'installed'
                       ? 'Installed'
@@ -2943,7 +3228,7 @@ function App() {
               <dl className="install-details">
                 <div>
                   <dt>Store</dt>
-                  <dd>{installedSource.store === 'epic' ? 'Epic Games' : installedSource.store === 'steam' ? 'Steam' : installedSource.store}</dd>
+                  <dd>{storeLabel(installedSource.store)}</dd>
                 </div>
                 {installSizeBytes !== null && (
                   <div>
@@ -3220,8 +3505,8 @@ function App() {
             : <span className="art-placeholder">{game.title}</span>}
           <span className="game-platform-badges" aria-label={`Available on ${game.stores}`}>
             {game.stores.split(',').filter(Boolean).map((store) => (
-              <span className={`game-platform-badge ${store}`} key={store} title={store === 'epic' ? 'Epic Games' : 'Steam'}>
-                <PlatformLogo store={store as 'steam' | 'epic'} />
+              <span className={`game-platform-badge ${store}`} key={store} title={storeLabel(store)}>
+                <PlatformLogo store={store as StoreId} />
               </span>
             ))}
           </span>
@@ -3241,7 +3526,7 @@ function App() {
         </span>
         <span className="hub-game-title">{game.title}</span>
         <span className="hub-game-subtitle">
-          {game.stores.split(',').filter(Boolean).map((store) => store === 'epic' ? 'Epic' : 'Steam').join(' · ') || 'Library'}
+          {game.stores.split(',').filter(Boolean).map((store) => store === 'epic' ? 'Epic' : storeLabel(store)).join(' · ') || 'Library'}
         </span>
       </button>
     )
@@ -3281,7 +3566,7 @@ function App() {
           <h2>{game.title}</h2>
           <div className="featured-platforms">
             {game.stores.split(',').filter(Boolean).map((store) => (
-              <span className="platform-pill" key={store}>{store === 'epic' ? 'Epic Games' : 'Steam'}</span>
+              <span className="platform-pill" key={store}>{storeLabel(store)}</span>
             ))}
             {game.installed && <span className="platform-pill ready"><CircleCheck size={13} /> Installed</span>}
             {game.last_played_at && <span className="platform-pill"><Clock3 size={13} /> Last played</span>}
@@ -3335,6 +3620,8 @@ function App() {
       { id: 'not-installed', label: 'Not installed', count: games.length - installedGames.length },
       { id: 'steam', label: 'Steam', count: steamGames.length },
       { id: 'epic', label: 'Epic Games', count: epicGames.length },
+      { id: 'ea', label: 'EA', count: eaGames.length },
+      { id: 'gog', label: 'GOG', count: gogGames.length },
     ]
 
     return (
@@ -3390,9 +3677,11 @@ function App() {
     )
   }
 
-  function renderProviderCard(store: 'steam' | 'epic') {
+  function renderProviderCard(store: StoreId) {
     const isEpic = store === 'epic'
-    const count = isEpic ? epicGames.length : steamGames.length
+    const isEa = store === 'ea'
+    const isGog = store === 'gog'
+    const count = isGog ? gogGames.length : isEa ? eaGames.length : isEpic ? epicGames.length : steamGames.length
     const status = providerSyncStatuses[store]
     const connected = status?.connected ?? (isEpic ? epicConnected : false)
     const needsAttention = status?.syncState === 'error'
@@ -3409,17 +3698,21 @@ function App() {
       :
       (status?.lastSuccessAt
         ? formatSyncTime(status.lastSuccessAt)
-        : isEpic
+        : isGog
+          ? (status?.username ? `Signed in as ${status.username}.` : 'Sign in to import your GOG library.')
+        : isEa
+          ? (status?.installMessage ?? 'Install the EA app (runs under Wine) to import installed games.')
+          : isEpic
           ? 'Connect with Legendary to import your library.'
           : 'Set up Steam Web API credentials to sync ownership.')
-    const isSyncing = isEpic ? syncingEpic : syncingSteam
+    const isSyncing = isGog ? syncingGog : isEa ? syncingEa : isEpic ? syncingEpic : syncingSteam
     return (
       <article className="service-card" key={store}>
         <div className={`service-logo ${store}`}>
           <PlatformLogo store={store} />
         </div>
         <div className="service-info">
-          <strong>{isEpic ? 'Epic Games' : 'Steam'}</strong>
+          <strong>{storeLabel(store)}</strong>
           <span className={`service-status ${connected ? 'connected' : ''} ${needsAttention ? 'attention' : ''}`}>
             <i />{statusLabel}
           </span>
@@ -3429,12 +3722,52 @@ function App() {
         <button
           className="service-action"
           data-controller-focus
-          disabled={isSyncing}
-          onClick={isEpic ? syncEpicLibrary : syncSteamLibrary}
+          disabled={isSyncing || (isGog && !connected)}
+          onClick={isGog ? syncGogLibrary : isEa ? syncEaLibrary : isEpic ? syncEpicLibrary : syncSteamLibrary}
         >
           {isSyncing ? <RefreshCw className="spinning" size={15} /> : <RefreshCw size={15} />}
           {isSyncing ? 'Syncing' : needsAttention ? 'Retry sync' : 'Sync library'}
         </button>
+        {isGog && (
+          <div className="service-extra-actions">
+            <button
+              className="service-action"
+              data-controller-focus
+              disabled={gogBusy || !configured}
+              onClick={connected ? disconnectGogAccount : connectGogAccount}
+            >
+              {gogBusy ? 'Working…' : connected ? 'Sign out' : 'Sign in to GOG'}
+            </button>
+          </div>
+        )}
+        {isEa && (
+          <div className="service-extra-actions">
+            <button
+              className="service-action"
+              data-controller-focus
+              disabled={eaBusy || !status?.configured || status?.installing}
+              onClick={() => runEaAction(connected ? window.launcher.openEaApp : window.launcher.installEaApp)}
+            >
+              {connected ? 'Open EA app' : status?.installing ? 'Installing…' : 'Install EA app'}
+            </button>
+            <button
+              className={status?.eaPlay ? 'toggle-switch on' : 'toggle-switch'}
+              role="switch"
+              aria-checked={Boolean(status?.eaPlay)}
+              aria-label="I have EA Play"
+              title="Include EA Play Play List games (requires membership)"
+              data-controller-focus
+              disabled={eaBusy}
+              onClick={() => runEaAction(async () => {
+                await window.launcher.setEaPlayMember(!status?.eaPlay)
+                await window.launcher.syncEa()
+                setGames(await window.launcher.getGames())
+                return { success: true }
+              })}
+            ><span /></button>
+            <small>EA Play</small>
+          </div>
+        )}
       </article>
     )
   }
@@ -3469,6 +3802,166 @@ function App() {
             </article>
           ))}
         </div>
+      </>
+    )
+  }
+
+  function renderMediaView() {
+    return (
+      <>
+        <section className="store-intro media-intro">
+          <div>
+            <span className="eyebrow"><Tv size={14} /> Media</span>
+            <h2>Watch and listen</h2>
+            <p>Open each service in its own fullscreen app window.</p>
+          </div>
+        </section>
+        <section className="hub-section media-services-section">
+          <div className="section-heading">
+            <h2>Streaming services</h2>
+            <span>Fullscreen apps</span>
+          </div>
+          <div className="media-service-grid">
+            {streamingServices.map((service) => (
+              <button
+                className={`media-service-card ${service.id}`}
+                data-controller-focus
+                key={service.id}
+                disabled={service.id === 'spotify' && (!spotifyStatus || spotifyInstallBusy)}
+                onClick={async () => {
+                  setMediaMessage(null)
+                  try {
+                    if (service.id === 'spotify' && !spotifyStatus?.installed) {
+                      setSpotifyInstallBusy(true)
+                      setMediaMessage('Requesting authorization to install Spotify…')
+                      await window.launcher.installSpotify()
+                      setSpotifyStatus(await window.launcher.getSpotifyStatus())
+                      await window.launcher.openStreamingService(service.id)
+                      setMediaMessage('Spotify installed and opened.')
+                      return
+                    }
+                    const result = await window.launcher.openStreamingService(service.id)
+                    setMediaMessage(result.player === 'desktop' ? `Opened ${service.label} desktop app.` : `Opened ${service.label} app window.`)
+                  } catch (error) {
+                    setMediaMessage(error instanceof Error ? error.message : `Could not open ${service.label}.`)
+                  } finally {
+                    setSpotifyInstallBusy(false)
+                  }
+                }}
+              >
+                <span className="media-service-mark">
+                  {service.mark === 'play' ? <Play size={18} fill="currentColor" /> : service.mark}
+                </span>
+                <span className="media-service-copy">
+                  <span className="media-service-name">{service.label}</span>
+                  {service.id === 'spotify' && <small>{spotifyInstallBusy ? (spotifyStatus?.installMessage || 'Installing…') : spotifyStatus?.installed ? 'Desktop app · Open' : 'Install desktop app'}</small>}
+                </span>
+                {service.id === 'spotify' && !spotifyStatus?.installed ? <Download size={15} /> : <ExternalLink size={15} />}
+              </button>
+            ))}
+          </div>
+        </section>
+        <section className="jellyfin-panel">
+          <div className="jellyfin-heading">
+            <span className="jellyfin-mark"><Film size={20} /></span>
+            <div><h2>Jellyfin</h2><p>{jellyfinPlayerStatus?.installed ? 'Jellyfin Desktop installed' : 'Native desktop app'}</p></div>
+          </div>
+          <p className="jellyfin-description">Choose or connect to your server in Jellyfin Desktop.</p>
+          <div className="jellyfin-actions">
+            {jellyfinPlayerStatus?.installed ? (
+              <button
+                className="service-action"
+                data-controller-focus
+                onClick={async () => {
+                  try {
+                    const result = await window.launcher.openJellyfin()
+                    setMediaMessage(result.player === 'flatpak' ? 'Opened Jellyfin Desktop.' : 'Opened Jellyfin Media Player.')
+                  } catch (error) {
+                    setMediaMessage(error instanceof Error ? error.message : 'Could not open Jellyfin Desktop.')
+                  }
+                }}
+              ><Play size={15} />Open Jellyfin</button>
+            ) : (
+              <button
+                className="service-action"
+                data-controller-focus
+                disabled={jellyfinInstallBusy || jellyfinPlayerStatus === null}
+                onClick={async () => {
+                  setJellyfinInstallBusy(true)
+                  setMediaMessage('Preparing Jellyfin Desktop installation…')
+                  try {
+                    await window.launcher.installJellyfinDesktop()
+                    setJellyfinPlayerStatus(await window.launcher.getJellyfinPlayerStatus())
+                    setMediaMessage('Jellyfin Desktop installed.')
+                  } catch (error) {
+                    setMediaMessage(error instanceof Error ? error.message : 'Could not install Jellyfin Desktop.')
+                  } finally {
+                    setJellyfinInstallBusy(false)
+                  }
+                }}
+              ><Download size={15} />{jellyfinInstallBusy ? 'Installing…' : 'Install Jellyfin Desktop'}</button>
+            )}
+          </div>
+        </section>
+        {mediaMessage && <p className="media-message" role="status">{mediaMessage}</p>}
+      </>
+    )
+  }
+
+  function renderSocialView() {
+    return (
+      <>
+        <section className="store-intro media-intro">
+          <div>
+            <span className="eyebrow"><UsersRound size={14} /> Social</span>
+            <h2>Friends and voice</h2>
+            <p>Use Discord’s desktop app for messages and voice while your games run.</p>
+          </div>
+        </section>
+        <section className="discord-panel">
+          <div className="discord-heading">
+            <span className="discord-mark"><UsersRound size={20} /></span>
+            <div>
+              <h2>Discord</h2>
+              <p>{discordStatus?.installed ? 'Desktop app installed' : 'Official Linux desktop app'}</p>
+            </div>
+            <span className={`service-status ${discordStatus?.installed ? 'connected' : ''}`}>
+              <i />{discordStatus?.installing ? 'Installing' : discordStatus?.installed ? 'Installed' : discordStatus ? 'Not installed' : 'Checking'}
+            </span>
+          </div>
+          {discordStatus?.installMessage && <p className="discord-note">{discordStatus.installMessage}</p>}
+          <div className="discord-actions">
+            <button
+              className="service-action"
+              data-controller-focus
+              disabled={!discordStatus || discordBusy || discordStatus.installing}
+              onClick={async () => {
+                setDiscordBusy(true)
+                setSocialMessage(null)
+                try {
+                  if (!discordStatus?.installed) {
+                    await window.launcher.installDiscord()
+                    setDiscordStatus(await window.launcher.getDiscordStatus())
+                  }
+                  await window.launcher.launchDiscord()
+                  setSocialMessage('Discord is open. Sign in or join voice in the Discord app.')
+                } catch (error) {
+                  setSocialMessage(error instanceof Error ? error.message : 'Could not open Discord.')
+                  try {
+                    setDiscordStatus(await window.launcher.getDiscordStatus())
+                  } catch {}
+                } finally {
+                  setDiscordBusy(false)
+                }
+              }}
+            >
+              {discordStatus?.installed ? <ExternalLink size={15} /> : <Download size={15} />}
+              {discordBusy ? 'Working…' : discordStatus?.installed ? 'Open Discord' : 'Install Discord'}
+            </button>
+          </div>
+          <p className="discord-note">Discord manages your sign-in, friends, and voice session. It stays open when FinalForm launches a game.</p>
+        </section>
+        {socialMessage && <p className="media-message" role="status">{socialMessage}</p>}
       </>
     )
   }
@@ -3514,7 +4007,69 @@ function App() {
                 <div><h3>{profileName || 'Player'}</h3><p>Local FinalForm profile</p></div>
               </div>
               <label className="form-field"><span>Display name</span><input value={profileName} maxLength={32} onChange={(event) => setProfileName(event.target.value)} /></label>
-              <div className="account-numbers"><div><strong>{games.length}</strong><span>Games</span></div><div><strong>{installedGames.length}</strong><span>Installed</span></div><div><strong>{steamGames.length + epicGames.length}</strong><span>Store entries</span></div></div>
+              <div className="account-numbers"><div><strong>{games.length}</strong><span>Games</span></div><div><strong>{installedGames.length}</strong><span>Installed</span></div><div><strong>{steamGames.length + epicGames.length + eaGames.length + gogGames.length}</strong><span>Store entries</span></div></div>
+              <div className="account-link-section">
+                <div className="account-link-heading">
+                  <div>
+                    <strong>FinalForm account</strong>
+                    <p>{accountLinkStatus.status === 'linked' ? `Signed in as ${accountLinkStatus.user?.email}` : accountLinkStatus.status === 'pending' ? 'Approve the code in your browser to finish linking.' : 'Connect your web account to this console.'}</p>
+                  </div>
+                  {accountLinkStatus.status === 'linked' && <span className="account-link-pill connected"><CircleCheck size={14} />Connected</span>}
+                  {accountLinkStatus.status === 'pending' && <span className="account-link-pill pending">Waiting</span>}
+                </div>
+                {accountLinkStatus.status === 'pending' && (
+                  <div className="account-link-pending">
+                    <span className="account-link-code">{accountLinkStatus.userCode}</span>
+                    <span className="account-link-expiry">Expires in {Math.max(0, Math.ceil(((accountLinkStatus.expiresAt ?? Date.now()) - Date.now()) / 1000))} seconds</span>
+                    {accountLinkStatus.message && <p className="account-link-message">{accountLinkStatus.message}</p>}
+                    <div className="account-link-actions">
+                      <button className="quiet-action" data-controller-focus disabled={accountLinkBusy} onClick={async () => {
+                        setAccountLinkBusy(true)
+                        try {
+                          await window.launcher.openAccountVerification()
+                        } catch (error) {
+                          setAccountLinkStatus((current) => ({ ...current, message: error instanceof Error ? error.message : 'Could not open the account page.' }))
+                        } finally {
+                          setAccountLinkBusy(false)
+                        }
+                      }}>Open account page</button>
+                      <button className="quiet-action" data-controller-focus disabled={accountLinkBusy} onClick={async () => {
+                        setAccountLinkBusy(true)
+                        try {
+                          setAccountLinkStatus(await window.launcher.cancelAccountLink())
+                        } finally {
+                          setAccountLinkBusy(false)
+                        }
+                      }}>Cancel</button>
+                    </div>
+                  </div>
+                )}
+                {accountLinkStatus.message && accountLinkStatus.status !== 'pending' && <p className="account-link-message" role="status">{accountLinkStatus.message}</p>}
+                {accountLinkStatus.status === 'linked' ? (
+                  <button className="quiet-action" data-controller-focus disabled={accountLinkBusy} onClick={async () => {
+                    setAccountLinkBusy(true)
+                    try {
+                      const result = await window.launcher.unlinkAccount()
+                      setAccountLinkStatus({ status: 'unlinked', message: result.remoteRevoked ? 'This console was disconnected.' : 'Disconnected locally. The account service could not confirm remote revocation.' })
+                    } catch (error) {
+                      setAccountLinkStatus({ status: 'error', message: error instanceof Error ? error.message : 'Could not disconnect the account.' })
+                    } finally {
+                      setAccountLinkBusy(false)
+                    }
+                  }}>Disconnect account</button>
+                ) : accountLinkStatus.status !== 'pending' && (
+                  <button className="quiet-action" data-controller-focus disabled={accountLinkBusy || accountLinkStatus.status === 'loading'} onClick={async () => {
+                    setAccountLinkBusy(true)
+                    try {
+                      setAccountLinkStatus(await window.launcher.beginAccountLink())
+                    } catch (error) {
+                      setAccountLinkStatus({ status: 'error', message: error instanceof Error ? error.message : 'Could not start account linking.' })
+                    } finally {
+                      setAccountLinkBusy(false)
+                    }
+                  }}><Link2 size={15} />Connect account</button>
+                )}
+              </div>
               <button className="quiet-action" data-controller-focus onClick={() => { setSettingsTab('services'); navigateTo('settings') }}>Manage connected services <ChevronRight size={16} /></button>
             </div>
           )}
@@ -3523,6 +4078,8 @@ function App() {
               <p className="settings-description">Synchronize game libraries from providers supported by this MVP.</p>
               {renderProviderCard('steam')}
               {renderProviderCard('epic')}
+              {renderProviderCard('ea')}
+              {renderProviderCard('gog')}
               {renderMoreStores()}
             </div>
           )}
@@ -3551,6 +4108,46 @@ function App() {
           )}
           {settingsTab === 'system' && (
             <div className="settings-panel">
+              <div className="setting-row tailscale-setting-row">
+                <span className="setting-icon"><Network size={18} /></span>
+                <div>
+                  <strong>Tailscale VPN</strong>
+                  <p>{tailscaleStatus.installMessage || (tailscaleStatus.connected
+                    ? `Connected${tailscaleStatus.tailnet ? ` to ${tailscaleStatus.tailnet}` : ''}${tailscaleStatus.deviceName ? ` · ${tailscaleStatus.deviceName}` : ''}`
+                    : tailscaleStatus.message)}</p>
+                </div>
+                <span className={`service-status ${tailscaleStatus.connected ? 'connected' : ''}`}><i />{tailscaleStatus.installing ? 'Installing' : tailscaleStatus.backendState === 'Checking' ? 'Checking' : tailscaleStatus.connected ? 'Connected' : tailscaleStatus.installed ? 'Disconnected' : 'Not installed'}</span>
+                <button
+                  className="quiet-action"
+                  data-controller-focus
+                  disabled={tailscaleBusy || tailscaleStatus.installing || tailscaleStatus.backendState === 'Checking'}
+                  onClick={async () => {
+                    setTailscaleBusy(true)
+                    try {
+                      if (!tailscaleStatus.installed) {
+                        setTailscaleStatus((current) => ({
+                          ...current,
+                          installing: true,
+                          installMessage: 'Starting Tailscale installation…',
+                        }))
+                        setTailscaleStatus(await window.launcher.installTailscale())
+                      } else {
+                        const status = tailscaleStatus.connected
+                          ? await window.launcher.disconnectTailscale()
+                          : await window.launcher.connectTailscale()
+                        setTailscaleStatus(status)
+                      }
+                    } catch (error) {
+                      setTailscaleStatus((current) => ({
+                        ...current,
+                        message: error instanceof Error ? error.message : 'Tailscale action failed.',
+                      }))
+                    } finally {
+                      setTailscaleBusy(false)
+                    }
+                  }}
+                >{tailscaleStatus.installing ? 'Installing…' : tailscaleBusy ? 'Working…' : !tailscaleStatus.installed ? 'Install Tailscale' : tailscaleStatus.connected ? 'Disconnect' : 'Connect tailnet'}</button>
+              </div>
               <div className="setting-row"><span className="setting-icon"><HardDrive size={18} /></span><div><strong>Platform</strong><p>FinalForm desktop runtime</p></div><span className="setting-value">{window.launcher.platform}</span></div>
               <div className="setting-row"><span className="setting-icon"><ShieldCheck size={18} /></span><div><strong>FinalForm version</strong><p>Launcher shell and local library database.</p></div><span className="setting-value">{window.launcher.version}</span></div>
             </div>
@@ -3611,6 +4208,10 @@ function App() {
             </>
           )}
 
+          {activeView === 'media' && renderMediaView()}
+
+          {activeView === 'social' && renderSocialView()}
+
           {activeView === 'downloads' && (
             <>
               <section className="downloads-summary">
@@ -3643,7 +4244,7 @@ function App() {
                               {failed ? 'Failed' : cancelled ? 'Cancelled' : active ? (task.state === 'downloading' ? 'Downloading' : 'Installing') : 'Installed'}
                             </span>
                           </div>
-                          <span>{task.error || (task.store === 'epic' ? 'Epic Games · Legendary' : 'Steam client')}</span>
+                          <span>{task.error || (task.store === 'epic' ? 'Epic Games · Legendary' : task.store === 'ea' ? 'EA app' : task.store === 'gog' ? 'GOG · gogdl' : 'Steam client')}</span>
                           {active ? (
                             <>
                               <div className="download-progress"><i style={{ width: `${progress}%` }} /></div>
@@ -3682,9 +4283,9 @@ function App() {
             <>
               <section className="account-hero"><span className="large-avatar"><UserRound size={29} /></span><div><span className="eyebrow">Local profile</span><h2>{profileName || 'Player'}</h2><p>{games.length} games across connected libraries</p></div><button className="quiet-action" data-controller-focus onClick={() => navigateTo('settings')}>Account settings <ChevronRight size={16} /></button></section>
               <div className="section-heading"><h2>Connected store fronts</h2><button className="text-action" data-controller-focus onClick={() => { setSettingsTab('services'); navigateTo('settings') }}>Manage</button></div>
-              <div className="service-grid">{renderProviderCard('steam')}{renderProviderCard('epic')}</div>
+              <div className="service-grid">{renderProviderCard('steam')}{renderProviderCard('epic')}{renderProviderCard('ea')}{renderProviderCard('gog')}</div>
               {renderMoreStores()}
-              <div className="account-library-summary"><div><strong>{games.length}</strong><span>Imported games</span></div><div><strong>{installedGames.length}</strong><span>Installed here</span></div><div><strong>{steamGames.length + epicGames.length}</strong><span>Store listings</span></div></div>
+              <div className="account-library-summary"><div><strong>{games.length}</strong><span>Imported games</span></div><div><strong>{installedGames.length}</strong><span>Installed here</span></div><div><strong>{steamGames.length + epicGames.length + eaGames.length + gogGames.length}</strong><span>Store listings</span></div></div>
             </>
           )}
 

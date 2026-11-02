@@ -117,7 +117,32 @@ function importOwnedSteamGames(ownedGames) {
 
   importLibrary()
 
+  // Drop leftover demo/stale Steam entries the account doesn't actually own.
+  // Skipped when the owned list is empty so a failed fetch never wipes data.
+  let removed = 0
+  if (ownedGames.length > 0) {
+    const ownedIds = new Set(ownedGames.map((game) => String(game.appId)))
+    const stale = db.prepare(`
+      SELECT gs.id, gs.game_id, gs.store_game_id
+      FROM game_sources gs
+      LEFT JOIN installations i ON i.game_source_id = gs.id
+      WHERE gs.store = 'steam'
+        AND COALESCE(i.install_state, 'not_installed') != 'installed'
+    `).all().filter((row) => !ownedIds.has(String(row.store_game_id)))
+
+    db.transaction(() => {
+      for (const row of stale) {
+        db.prepare('DELETE FROM installations WHERE game_source_id = ?').run(row.id)
+        db.prepare('DELETE FROM game_sources WHERE id = ?').run(row.id)
+        const remaining = db.prepare('SELECT COUNT(*) AS n FROM game_sources WHERE game_id = ?').get(row.game_id).n
+        if (remaining === 0) db.prepare('DELETE FROM games WHERE id = ?').run(row.game_id)
+        removed += 1
+      }
+    })()
+  }
+
   return {
+    removed,
     total: ownedGames.length,
     added,
     updated,

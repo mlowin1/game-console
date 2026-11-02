@@ -1917,6 +1917,274 @@ button {
   grid-template-columns: repeat(2, minmax(0, 1fr));
 }
 
+.media-services-section {
+  margin-top: 24px;
+}
+
+.media-service-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 9px;
+}
+
+.media-service-card {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+  min-height: 64px;
+  padding: 10px 13px;
+  border: 1px solid var(--hub-line);
+  border-radius: 8px;
+  background: linear-gradient(140deg, #111d2a, #0e1721);
+  color: #e8eef5;
+  text-align: left;
+  cursor: pointer;
+}
+
+.media-service-card:hover,
+.media-service-card:focus-visible {
+  border-color: rgba(91, 174, 241, .55);
+  background: #142438;
+}
+
+.media-service-card > svg {
+  flex: 0 0 auto;
+  margin-left: auto;
+  color: #8fa4b8;
+}
+
+.media-service-mark {
+  display: grid;
+  width: 34px;
+  height: 34px;
+  flex: 0 0 34px;
+  place-items: center;
+  border-radius: 7px;
+  background: #1b2b3c;
+  color: #d7e8f6;
+  font-size: 15px;
+  font-weight: 800;
+}
+
+.media-service-card.netflix .media-service-mark { color: #f04b55; }
+.media-service-card.prime-video .media-service-mark { color: #55b8eb; font-size: 11px; }
+.media-service-card.disney-plus .media-service-mark { color: #a7b9ff; }
+.media-service-card.youtube .media-service-mark { color: #ff666b; }
+.media-service-card.hulu .media-service-mark { color: #53d88a; font-size: 11px; }
+.media-service-card.max .media-service-mark { color: #c6a9ff; }
+.media-service-card.apple-tv .media-service-mark { color: #f4f6f8; }
+.media-service-card.peacock .media-service-mark { color: #f4c778; }
+.media-service-card.paramount-plus .media-service-mark { color: #80baff; }
+.media-service-card.spotify .media-service-mark { color: #56d68d; }
+
+.media-service-name {
+  overflow: hidden;
+  color: #e8eef5;
+  font-size: 12px;
+  font-weight: 650;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.media-service-copy {
+  display: grid;
+  flex: 1;
+  gap: 3px;
+  min-width: 0;
+}
+
+.media-service-copy small {
+  overflow: hidden;
+  color: #8fa4b8;
+  font-size: 9px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.jellyfin-panel {
+  display: grid;
+  gap: 8px;
+  margin-top: 24px;
+  padding: 16px;
+  border: 1px solid var(--hub-line);
+  border-radius: 8px;
+  background: #0e1721;
+}
+
+.jellyfin-heading {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+}
+
+.jellyfin-mark {
+  display: grid;
+  width: 38px;
+  height: 38px;
+  place-items: center;
+  border-radius: 7px;
+  background: #20283a;
+  color: #aa8cff;
+}
+
+.jellyfin-heading h2,
+.jellyfin-heading p {
+  margin: 0;
+}
+
+.jellyfin-heading h2 {
+  color: #e8eef5;
+  font-size: 13px;
+}
+
+.jellyfin-heading p {
+  margin-top: 4px;
+  color: #8190a1;
+  font-size: 10px;
+}
+
+.jellyfin-panel .form-field {
+  max-width: 600px;
+  padding: 8px 0;
+}
+
+.jellyfin-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.jellyfin-actions .quiet-action {
+  margin: 0;
+}
+
+.media-message {
+  margin: 12px 0;
+  color: #a9bacb;
+  font-size: 11px;
+}
+
+.discord-panel {
+  display: grid;
+  gap: 14px;
+  margin-top: 24px;
+  padding: 16px;
+  border: 1px solid var(--hub-line);
+  border-radius: 8px;
+  background: linear-gradient(140deg, #111d2a, #0e1721);
+}
+
+.discord-heading {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.discord-mark {
+  display: grid;
+  width: 40px;
+  height: 40px;
+  flex: 0 0 40px;
+  place-items: center;
+  border-radius: 8px;
+  background: #2b2d42;
+  color: #9da8ff;
+}
+
+.discord-heading > div {
+  flex: 1;
+  min-width: 0;
+}
+
+.discord-heading h2,
+.discord-heading p,
+.discord-note {
+  margin: 0;
+}
+
+.discord-heading h2 {
+  color: #e8eef5;
+  font-size: 13px;
+}
+
+.discord-heading p,
+.discord-note {
+  margin-top: 4px;
+  color: #8190a1;
+  font-size: 10px;
+}
+
+.discord-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.discord-note {
+  line-height: 1.5;
+}
+
+.discord-panel {
+  display: grid;
+  gap: 14px;
+  margin-top: 24px;
+  padding: 16px;
+  border: 1px solid var(--hub-line);
+  border-radius: 8px;
+  background: linear-gradient(140deg, #111d2a, #0e1721);
+}
+
+.discord-heading {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.discord-mark {
+  display: grid;
+  width: 40px;
+  height: 40px;
+  flex: 0 0 40px;
+  place-items: center;
+  border-radius: 8px;
+  background: #2b2d42;
+  color: #9da8ff;
+}
+
+.discord-heading > div {
+  flex: 1;
+  min-width: 0;
+}
+
+.discord-heading h2,
+.discord-heading p,
+.discord-note {
+  margin: 0;
+}
+
+.discord-heading h2 {
+  color: #e8eef5;
+  font-size: 13px;
+}
+
+.discord-heading p,
+.discord-note {
+  margin-top: 4px;
+  color: #8190a1;
+  font-size: 10px;
+}
+
+.discord-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.discord-note {
+  line-height: 1.5;
+}
+
 .service-card {
   display: flex;
   align-items: center;
@@ -2183,6 +2451,80 @@ button {
 .account-panel > .quiet-action {
   justify-self: start;
   margin-bottom: 8px;
+}
+
+.account-link-section {
+  display: grid;
+  gap: 12px;
+  padding: 14px 0;
+  border-top: 1px solid var(--hub-line);
+}
+
+.account-link-heading,
+.account-link-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.account-link-heading strong {
+  color: #e4edf5;
+  font-size: 11px;
+}
+
+.account-link-heading p,
+.account-link-message {
+  margin: 4px 0 0;
+  color: #8190a1;
+  font-size: 10px;
+}
+
+.account-link-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex: 0 0 auto;
+  color: #a3b1c0;
+  font-size: 10px;
+}
+
+.account-link-pill.connected {
+  color: #75d9ae;
+}
+
+.account-link-pill.pending {
+  color: #eac57b;
+}
+
+.account-link-pending {
+  display: grid;
+  justify-items: start;
+  gap: 8px;
+  padding: 12px;
+  border: 1px solid rgba(234, 197, 123, .24);
+  border-radius: 7px;
+  background: rgba(91, 67, 25, .16);
+}
+
+.account-link-code {
+  color: #f0d59a;
+  font-size: 24px;
+  font-weight: 750;
+  font-variant-numeric: tabular-nums;
+}
+
+.account-link-expiry {
+  color: #a99b7d;
+  font-size: 10px;
+}
+
+.account-link-actions {
+  justify-content: flex-start;
+}
+
+.account-link-actions .quiet-action {
+  margin: 0;
 }
 
 .setting-row {
@@ -2560,6 +2902,23 @@ button {
     grid-template-columns: 1fr;
   }
 
+  .tailscale-setting-row {
+    flex-wrap: wrap;
+    padding: 8px 0;
+  }
+
+  .tailscale-setting-row > div:nth-child(2) {
+    flex: 1 1 calc(100% - 48px);
+  }
+
+  .tailscale-setting-row .service-status {
+    margin-left: 47px;
+  }
+
+  .tailscale-setting-row > button {
+    margin-left: auto;
+  }
+
   .settings-tabs {
     min-height: 42px;
   }
@@ -2887,4 +3246,29 @@ button {
     width: 110px;
     flex-basis: auto;
   }
+}
+
+@media (max-width: 560px) {
+  .media-service-grid {
+    grid-template-columns: 1fr;
+  }
+}
+.provider-mark.ea,
+.game-platform-badge.ea,
+.service-logo.ea,
+.service-logo.ea svg {
+  color: #ff4747;
+}
+
+.provider-mark.gog,
+.game-platform-badge.gog,
+.service-logo.gog,
+.service-logo.gog svg {
+  color: #b36cff;
+}
+
+.service-extra-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
 }

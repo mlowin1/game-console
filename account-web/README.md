@@ -23,4 +23,17 @@ Password hashes: Node scrypt N=32768,r=8,p=1 with per-user random 16-byte salt. 
 
 ## Electron integration boundary
 
-Expose only safe operations via `contextBridge`: `beginAccountLink()`, `getAccountLinkStatus()`, `cancelAccountLink()`, `getLinkedAccount()`, and `unlinkAccount()`. The Electron **main process** performs all HTTP requests and secret handling. Its `device_code` stays in main-process memory; its refresh token must be persisted using Linux Secret Service via libsecret/OS credential store, never in SQLite, localStorage, preload-exposed objects, or renderer-accessible storage. The renderer displays `user_code`, `verification_uri`, the countdown, pending and final states only. Electron's `contextIsolation: true`, `sandbox: true`, and `nodeIntegration: false` must remain. Secure-store failures must fail closed and should not fall back to files. See `API.md` for the exact versioned contract.
+Expose only safe operations via `contextBridge`: `beginAccountLink()`, `getAccountLinkStatus()`, `openAccountVerification()`, `cancelAccountLink()`, and `unlinkAccount()`. The Electron **main process** performs all HTTP requests and secret handling. Its `device_code` and access token stay in main-process memory. On Linux, Electron `safeStorage` encrypts the refresh token using the selected OS credential backend; only the encrypted blob is persisted in the app's private user-data directory. Never store tokens in SQLite, localStorage, preload-exposed objects, or renderer-accessible storage. The renderer displays `user_code`, the verification URL, countdown, and account status only. Electron's `contextIsolation: true`, `sandbox: true`, and `nodeIntegration: false` must remain. Secure-store failures fail closed without writing plaintext credentials. See `API.md` for the exact versioned contract.
+
+## Connect the console locally
+
+Run the account website in one terminal:
+
+```bash
+cd account-web
+npm run dev
+```
+
+From the repository root, run FinalForm in a second terminal with `npm run electron:dev`. Open **Settings > Account > Connect account**. FinalForm opens the verification page in your browser and displays the short code while it waits. Sign in, approve the matching code, and the launcher will show the linked email. You can disconnect the console from FinalForm; individual console grants can also be revoked in the account website.
+
+The launcher defaults to `http://localhost:3001`. To use a deployed account service, set `FINALFORM_ACCOUNT_URL` in the repository-root `.env` to its HTTPS origin. On Linux, account linking requires GNOME Keyring/Secret Service or KWallet; FinalForm refuses to link when Electron reports an insecure `basic_text` backend. The refresh token is encrypted by Electron `safeStorage` and written to the app's private user-data directory; the encryption key is held by the OS credential backend. Device and access tokens remain in main-process memory only.

@@ -42,6 +42,15 @@ function endSession(sessionId) {
   `).run(sessionId)
 }
 
+// Sessions are monitored in-process, so any still open at startup lost their monitor.
+function closeStaleSessions() {
+  getDatabase().prepare(`
+    UPDATE game_sessions
+    SET status = 'exited', ended_at = CURRENT_TIMESTAMP
+    WHERE status IN ('launching', 'running')
+  `).run()
+}
+
 function monitorSteamSession({
   sessionId,
   appId,
@@ -169,6 +178,7 @@ function getGameRuntimeStatus(gameId) {
 }
 
 module.exports = {
+  closeStaleSessions,
   createSession,
   updateSessionStatus,
   endSession,

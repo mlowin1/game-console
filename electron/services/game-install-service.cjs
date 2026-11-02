@@ -20,6 +20,12 @@ const {
   getEpicInstallStatus,
 } = require('./epic-service.cjs')
 const {
+  getEaInstallStatus,
+  requestEaInstall,
+} = require('./ea-service.cjs')
+const gogService = require('./gog-service.cjs')
+const gogIntegration = require('../integrations/gog/gog.cjs')
+const {
   cancelOperation: cancelEpicOperation,
 } = require('../integrations/epic/legendary.cjs')
 
@@ -45,7 +51,8 @@ function getPreferredSource(
       gs.owned,
       i.install_state,
       i.install_path,
-      i.install_error
+      i.install_error,
+      i.launch_target
     FROM games g
     JOIN game_sources gs
       ON gs.game_id = g.id
@@ -96,6 +103,19 @@ function installGame(gameId) {
     case 'epic':
       result = installEpicGame(
         source.store_game_id
+      )
+      break
+
+    case 'ea':
+      return requestEaInstall(source.store_game_id).then((handoff) => ({
+        ...handoff,
+        store: 'ea',
+      }))
+
+    case 'gog':
+      result = gogService.requestGogInstall(
+        source.store_game_id,
+        source.launch_target
       )
       break
 
@@ -156,6 +176,19 @@ function uninstallGame(gameId) {
       return uninstallEpicGame(
         source.store_game_id
       )
+
+    case 'gog': {
+      const removed = gogService.removeGogGame(source.store_game_id)
+      if (removed.success) updateInstallation(source.source_id, 'not_installed')
+      return removed
+    }
+
+    case 'ea':
+      return require('../integrations/ea/ea-app.cjs')
+        .openEaApp('origin2://library/open')
+        .then((result) => result.success
+          ? { success: true, handedOff: true, message: 'Uninstall the game from the EA app library.' }
+          : result)
 
     default:
       return {
@@ -237,6 +270,34 @@ async function getGameInstallStatus(
 
       return {
         store: 'epic',
+        ...status,
+      }
+    }
+
+    case 'gog': {
+      const status = gogService.getGogInstallStatus(source.store_game_id)
+
+      if (status.state === 'unknown' && status.error) {
+        updateInstallation(source.source_id, 'failed', status.error)
+        return { store: 'gog', ...status, state: 'failed' }
+      }
+
+      if (status.state === 'installed' || status.state === 'installing') {
+        updateInstallation(source.source_id, status.state)
+      }
+
+      return { store: 'gog', ...status }
+    }
+
+    case 'ea': {
+      const status = getEaInstallStatus(source.store_game_id)
+
+      if (status.state === 'installed') {
+        updateInstallation(source.source_id, 'installed')
+      }
+
+      return {
+        store: 'ea',
         ...status,
       }
     }
@@ -333,6 +394,12 @@ function cancelGameInstall(gameId) {
       store: 'steam',
       error: 'Steam manages this download. Cancel it from the Steam client.',
     }
+  }
+
+  if (source.store === 'gog') {
+    const cancelled = gogIntegration.cancelOperation(source.store_game_id)
+    if (cancelled.success) updateInstallation(source.source_id, 'cancelled', 'Cancelled by user')
+    return cancelled
   }
 
   if (source.store !== 'epic') {

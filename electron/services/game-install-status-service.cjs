@@ -68,6 +68,26 @@ async function getGameInstallStatus(gameId) {
       }
     }
 
+    case 'gog':
+      return {
+        store: 'gog',
+        ...require('./gog-service.cjs').getGogInstallStatus(source.store_game_id),
+      }
+
+    case 'ea': {
+      const status = require('./ea-service.cjs')
+        .getEaInstallStatus(source.store_game_id)
+
+      return {
+        store: 'ea',
+        downloadedBytes: 0,
+        totalBytes: 0,
+        stagedBytes: 0,
+        totalStageBytes: 0,
+        ...status,
+      }
+    }
+
     default:
       return {
         store: source.store,

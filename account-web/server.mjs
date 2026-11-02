@@ -5,7 +5,6 @@ import { dirname, join } from 'node:path'
 import { openDatabase } from './db.mjs'
 import { configFromEnv } from './config.mjs'
 import { AccountService, AppError } from './service.mjs'
-import { randomToken } from './crypto.mjs'
 const DIR=dirname(fileURLToPath(import.meta.url))
 async function sendVerificationEmail(_smtpUrl,_email,_url){throw new AppError(503,'mail_delivery_unavailable','SMTP delivery adapter is not configured; disable required verification for local use.')}
 const parseCookies = header => Object.fromEntries((header||'').split(';').map(p=>p.trim().split('=')).filter(p=>p.length===2))
@@ -33,8 +32,9 @@ export function createAccountServer({db=openDatabase(),config=configFromEnv(),no
       if(method==='GET'&&(path==='/'||path==='/verify')){
         res.writeHead(200,{'content-type':'text/html; charset=utf-8','cache-control':'no-store'});res.end(readFileSync(join(DIR,'web/index.html')));return
       }
-      if(method==='GET'&&(path==='/app.js'||path==='/style.css')){
-        res.writeHead(200,{'content-type':path.endsWith('.js')?'text/javascript; charset=utf-8':'text/css; charset=utf-8','cache-control':'no-store'});res.end(readFileSync(join(DIR,'web',path.slice(1))));return
+      if(method==='GET'&&(path==='/app.js'||path==='/style.css'||path==='/brand-lockup.png'||path==='/favicon.ico')){
+        const contentType=path.endsWith('.js')?'text/javascript; charset=utf-8':path.endsWith('.css')?'text/css; charset=utf-8':path.endsWith('.ico')?'image/x-icon':'image/png'
+        res.writeHead(200,{'content-type':contentType,'cache-control':'no-store'});res.end(readFileSync(join(DIR,'web',path.slice(1))));return
       }
       if(path==='/health'&&method==='GET')return send(res,200,{status:'ok'})
       if(method==='POST')requireJson(req)
