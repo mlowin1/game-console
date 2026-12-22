@@ -175,7 +175,8 @@ async function requestEaInstall(storeGameId) {
 
 function getEaInstallStatus(storeGameId) {
   const id = String(storeGameId)
-  const match = eaApp.scanInstalledGames().find((game) => game.contentIds.includes(id))
+  const match = eaApp.scanInstalledGames().find((game) => game.contentIds.includes(id) ||
+    (id.startsWith(PLAY_PREFIX) && PLAY_PREFIX + slugify(game.title) === id))
   return match
     ? { state: 'installed', appId: id, progress: 100, installPath: match.installPath, launchTarget: encodeLaunchTarget(match) }
     : { state: 'not_installed', appId: id, progress: 0 }

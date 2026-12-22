@@ -1,811 +1,207 @@
-const fs = require('fs')
-const path = require('path')
+const fs = require('node:fs')
+const path = require('node:path')
+const { getControllerMapping } = require('../controllers/mappings.cjs')
 
-const {
-  getControllerMapping,
-} = require('../controllers/mappings.cjs')
-
-const INPUT_BY_ID = '/dev/input/by-id'
-
-/*
- * Analog-stick thresholds.
- */
-const STICK_DEADZONE = 16000
-const STICK_RELEASE_ZONE = 8000
-
-/*
- * Console-style hold behavior.
- */
+const INPUT = '/dev/input'
+const BY_ID = path.join(INPUT, 'by-id')
+const DISCOVERY_INTERVAL = 1000
 const REPEAT_DELAY = 300
 const REPEAT_INTERVAL = 110
 
-/*
- * How often we look for a controller when
- * one isn't currently connected.
- */
-const DISCOVERY_INTERVAL = 1000
+// Prefer stable names. Bluetooth and VM devices may only have a jsN node.
+function discoverControllers(io = fs) {
+  const devices = new Map()
+  let denied = false
+  function read(fn, fallback) {
+    try {
+      return fn()
+    } catch (error) {
+      if (['EACCES', 'EPERM'].includes(error.code)) denied = true
+      return fallback
+    }
+  }
+  function add(file, name) {
+    const real = read(() => io.realpathSync(file), null)
+    if (!real || !/^js\d+$/.test(path.basename(real))) return
+    const mapping = getControllerMapping(name)
+    if (!devices.has(real) || devices.get(real).mapping.id === 'generic') {
+      devices.set(real, { file, mapping })
+    }
+  }
+  for (const name of read(() => io.readdirSync(BY_ID), [])) {
+    if (name.endsWith('-joystick') && !name.endsWith('-event-joystick')) {
+      add(path.join(BY_ID, name), name)
+    }
+  }
+  for (const node of read(() => io.readdirSync(INPUT), [])) {
+    if (!/^js\d+$/.test(node)) continue
+    const name = read(() => io.readFileSync('/sys/class/input/' + node + '/device/name', 'utf8'), '')
+    add(path.join(INPUT, node), name)
+  }
+  const supported = [...devices.values()].filter(d => d.mapping.id !== 'generic')
+  return { supported, status: denied ? 'denied' : devices.size ? 'unsupported' : 'disconnected' }
+}
 
 function findController() {
-  if (!fs.existsSync(INPUT_BY_ID)) {
-    return null
+  return discoverControllers().supported[0]?.file ?? null
+}
+
+function createInput(mapping, emit) {
+  const buttons = new Set()
+  const held = new Map()
+  const repeats = new Map()
+  const blocked = new Set()
+  const axes = new Map([
+    [mapping.axes.leftStickX, ['left', 'right', 16000, 8000]],
+    [mapping.axes.leftStickY, ['up', 'down', 16000, 8000]],
+    [mapping.axes.dpadX, ['left', 'right', 1, 0]],
+    [mapping.axes.dpadY, ['up', 'down', 1, 0]],
+  ])
+  let remainder = Buffer.alloc(0)
+
+  function release(axis) {
+    const direction = held.get(axis)
+    held.delete(axis)
+    if (!direction || [...held.values()].includes(direction)) return
+    clearTimeout(repeats.get(direction))
+    repeats.delete(direction)
   }
 
-  try {
-    const devices =
-      fs.readdirSync(INPUT_BY_ID)
-
-    const joystick = devices.find(
-      (device) =>
-        device.endsWith('-joystick') &&
-        !device.includes(
-          '-event-joystick'
-        )
-    )
-
-    if (!joystick) {
-      return null
+  function handleAxis(axis, value, initial) {
+    const config = axes.get(axis)
+    if (!config) return
+    const [negative, positive, threshold, neutral] = config
+    if (Math.abs(value) <= neutral) {
+      blocked.delete(axis)
+      release(axis)
+      return
     }
+    if (initial) {
+      release(axis)
+      blocked.add(axis)
+    }
+    if (blocked.has(axis) || Math.abs(value) < threshold) return
+    const direction = value < 0 ? negative : positive
+    if (held.get(axis) === direction) return
+    release(axis)
+    held.set(axis, direction)
+    if (repeats.has(direction)) return
+    function repeat() {
+      repeats.set(direction, setTimeout(repeat, REPEAT_INTERVAL))
+      emit(direction)
+    }
+    repeats.set(direction, setTimeout(repeat, REPEAT_DELAY))
+    emit(direction)
+  }
 
-    return path.join(
-      INPUT_BY_ID,
-      joystick
-    )
-  } catch (error) {
-    console.error(
-      'Failed to scan for controllers:',
-      error
-    )
-
-    return null
+  return {
+    reset() {
+      for (const axis of held.keys()) {
+        blocked.add(axis)
+        release(axis)
+      }
+    },
+    data(chunk) {
+      const bytes = remainder.length ? Buffer.concat([remainder, chunk]) : chunk
+      let i = 0
+      for (; i + 8 <= bytes.length; i += 8) {
+        const value = bytes.readInt16LE(i + 4)
+        const initial = Boolean(bytes[i + 6] & 0x80)
+        const type = bytes[i + 6] & 0x7f
+        const number = bytes[i + 7]
+        if (type === 2) handleAxis(number, value, initial)
+        if (type === 1) {
+          if (!value) buttons.delete(number)
+          else if (value === 1 && !buttons.has(number)) {
+            buttons.add(number)
+            const command = mapping.buttons[number]
+            if (!initial && command) emit(command)
+          }
+        }
+      }
+      remainder = bytes.subarray(i)
+    },
   }
 }
 
-/*
- * Open one controller and translate its
- * Linux joystick events into normalized
- * launcher commands.
- */
-function openController(
-  devicePath,
-  {
-    onCommand,
-    onConnected,
-    onDisconnected,
-  } = {}
-) {
-  const mapping =
-    getControllerMapping(
-      path.basename(devicePath)
-    )
-
-  console.log(
-    `Controller detected: ${devicePath}`
-  )
-
-  console.log(
-    `Controller mapping: ${mapping.name}`
-  )
-
-  const stream =
-    fs.createReadStream(
-      devicePath,
-      {
-        highWaterMark: 8,
-      }
-    )
-
-  const stickState = {
-    horizontal: 0,
-    vertical: 0,
-  }
-
-  const dpadState = {
-    horizontal: 0,
-    vertical: 0,
-  }
-
-  const repeatStates = {
-    up: {
-      sources: new Set(),
-      delayTimer: null,
-      intervalTimer: null,
-    },
-
-    down: {
-      sources: new Set(),
-      delayTimer: null,
-      intervalTimer: null,
-    },
-
-    left: {
-      sources: new Set(),
-      delayTimer: null,
-      intervalTimer: null,
-    },
-
-    right: {
-      sources: new Set(),
-      delayTimer: null,
-      intervalTimer: null,
-    },
-  }
-
-  let disconnected = false
-
-  function emitCommand(command) {
-    console.log(
-      `Controller command: ${command}`
-    )
-
-    if (onCommand) {
-      onCommand(command)
-    }
-  }
-
-  function startDirection(
-    direction,
-    source
-  ) {
-    const state =
-      repeatStates[direction]
-
-    if (!state) {
-      return
-    }
-
-    if (state.sources.has(source)) {
-      return
-    }
-
-    const wasInactive =
-      state.sources.size === 0
-
-    state.sources.add(source)
-
-    if (!wasInactive) {
-      return
-    }
-
-    /*
-     * Immediate movement.
-     */
-    emitCommand(direction)
-
-    /*
-     * Begin repeating after a short delay.
-     */
-    state.delayTimer =
-      setTimeout(() => {
-        state.delayTimer = null
-
-        if (
-          state.sources.size === 0
-        ) {
-          return
-        }
-
-        state.intervalTimer =
-          setInterval(() => {
-            if (
-              state.sources.size === 0
-            ) {
-              return
-            }
-
-            emitCommand(direction)
-          }, REPEAT_INTERVAL)
-      }, REPEAT_DELAY)
-  }
-
-  function stopDirection(
-    direction,
-    source
-  ) {
-    const state =
-      repeatStates[direction]
-
-    if (!state) {
-      return
-    }
-
-    state.sources.delete(source)
-
-    if (state.sources.size > 0) {
-      return
-    }
-
-    if (state.delayTimer) {
-      clearTimeout(
-        state.delayTimer
-      )
-
-      state.delayTimer = null
-    }
-
-    if (state.intervalTimer) {
-      clearInterval(
-        state.intervalTimer
-      )
-
-      state.intervalTimer = null
-    }
-  }
-
-  function stopAllDirections() {
-    for (
-      const state of
-      Object.values(repeatStates)
-    ) {
-      state.sources.clear()
-
-      if (state.delayTimer) {
-        clearTimeout(
-          state.delayTimer
-        )
-
-        state.delayTimer = null
-      }
-
-      if (state.intervalTimer) {
-        clearInterval(
-          state.intervalTimer
-        )
-
-        state.intervalTimer = null
-      }
-    }
-
-    stickState.horizontal = 0
-    stickState.vertical = 0
-
-    dpadState.horizontal = 0
-    dpadState.vertical = 0
-  }
-
-  function handleButton(
-    number,
-    value
-  ) {
-    /*
-     * Only act on button-down.
-     */
-    if (value !== 1) {
-      return
-    }
-
-    const command =
-      mapping.buttons[number]
-
-    if (command) {
-      emitCommand(command)
-    }
-  }
-
-  function updateDpadHorizontal(
-    value
-  ) {
-    const source =
-      'dpad-horizontal'
-
-    let nextState = 0
-
-    if (value < 0) {
-      nextState = -1
-    } else if (value > 0) {
-      nextState = 1
-    }
-
-    if (
-      nextState ===
-      dpadState.horizontal
-    ) {
-      return
-    }
-
-    if (
-      dpadState.horizontal === -1
-    ) {
-      stopDirection(
-        'left',
-        source
-      )
-    }
-
-    if (
-      dpadState.horizontal === 1
-    ) {
-      stopDirection(
-        'right',
-        source
-      )
-    }
-
-    dpadState.horizontal =
-      nextState
-
-    if (nextState === -1) {
-      startDirection(
-        'left',
-        source
-      )
-    }
-
-    if (nextState === 1) {
-      startDirection(
-        'right',
-        source
-      )
-    }
-  }
-
-  function updateDpadVertical(
-    value
-  ) {
-    const source =
-      'dpad-vertical'
-
-    let nextState = 0
-
-    if (value < 0) {
-      nextState = -1
-    } else if (value > 0) {
-      nextState = 1
-    }
-
-    if (
-      nextState ===
-      dpadState.vertical
-    ) {
-      return
-    }
-
-    if (
-      dpadState.vertical === -1
-    ) {
-      stopDirection(
-        'up',
-        source
-      )
-    }
-
-    if (
-      dpadState.vertical === 1
-    ) {
-      stopDirection(
-        'down',
-        source
-      )
-    }
-
-    dpadState.vertical =
-      nextState
-
-    if (nextState === -1) {
-      startDirection(
-        'up',
-        source
-      )
-    }
-
-    if (nextState === 1) {
-      startDirection(
-        'down',
-        source
-      )
-    }
-  }
-
-  function handleDpad(
-    number,
-    value
-  ) {
-    if (
-      number ===
-      mapping.axes.dpadX
-    ) {
-      updateDpadHorizontal(
-        value
-      )
-
-      return true
-    }
-
-    if (
-      number ===
-      mapping.axes.dpadY
-    ) {
-      updateDpadVertical(
-        value
-      )
-
-      return true
-    }
-
-    return false
-  }
-
-  function updateStickHorizontal(
-    value
-  ) {
-    const source =
-      'stick-horizontal'
-
-    let nextState =
-      stickState.horizontal
-
-    if (
-      value <=
-      -STICK_DEADZONE
-    ) {
-      nextState = -1
-    } else if (
-      value >=
-      STICK_DEADZONE
-    ) {
-      nextState = 1
-    } else if (
-      Math.abs(value) <=
-      STICK_RELEASE_ZONE
-    ) {
-      nextState = 0
-    }
-
-    if (
-      nextState ===
-      stickState.horizontal
-    ) {
-      return
-    }
-
-    if (
-      stickState.horizontal === -1
-    ) {
-      stopDirection(
-        'left',
-        source
-      )
-    }
-
-    if (
-      stickState.horizontal === 1
-    ) {
-      stopDirection(
-        'right',
-        source
-      )
-    }
-
-    stickState.horizontal =
-      nextState
-
-    if (nextState === -1) {
-      startDirection(
-        'left',
-        source
-      )
-    }
-
-    if (nextState === 1) {
-      startDirection(
-        'right',
-        source
-      )
-    }
-  }
-
-  function updateStickVertical(
-    value
-  ) {
-    const source =
-      'stick-vertical'
-
-    let nextState =
-      stickState.vertical
-
-    if (
-      value <=
-      -STICK_DEADZONE
-    ) {
-      nextState = -1
-    } else if (
-      value >=
-      STICK_DEADZONE
-    ) {
-      nextState = 1
-    } else if (
-      Math.abs(value) <=
-      STICK_RELEASE_ZONE
-    ) {
-      nextState = 0
-    }
-
-    if (
-      nextState ===
-      stickState.vertical
-    ) {
-      return
-    }
-
-    if (
-      stickState.vertical === -1
-    ) {
-      stopDirection(
-        'up',
-        source
-      )
-    }
-
-    if (
-      stickState.vertical === 1
-    ) {
-      stopDirection(
-        'down',
-        source
-      )
-    }
-
-    stickState.vertical =
-      nextState
-
-    if (nextState === -1) {
-      startDirection(
-        'up',
-        source
-      )
-    }
-
-    if (nextState === 1) {
-      startDirection(
-        'down',
-        source
-      )
-    }
-  }
-
-  function handleLeftStick(
-    number,
-    value
-  ) {
-    if (
-      number ===
-      mapping.axes.leftStickX
-    ) {
-      updateStickHorizontal(
-        value
-      )
-
-      return
-    }
-
-    if (
-      number ===
-      mapping.axes.leftStickY
-    ) {
-      updateStickVertical(
-        value
-      )
-    }
-  }
-
-  /*
-   * We only want disconnect cleanup to run
-   * once. Depending on the failure, Node can
-   * emit both error and close.
-   */
-  function handleDisconnect() {
-    if (disconnected) {
-      return
-    }
-
-    disconnected = true
-
-    stopAllDirections()
-
-    console.log(
-      'Controller disconnected'
-    )
-
-    if (onDisconnected) {
-      onDisconnected()
-    }
-  }
-
-  stream.on('open', () => {
-    console.log(
-      'Controller connected'
-    )
-
-    if (onConnected) {
-      onConnected(devicePath)
-    }
-  })
-
-  stream.on('data', (buffer) => {
-    for (
-      let offset = 0;
-      offset + 8 <= buffer.length;
-      offset += 8
-    ) {
-      const event =
-        buffer.subarray(
-          offset,
-          offset + 8
-        )
-
-      const value =
-        event.readInt16LE(4)
-
-      const rawType =
-        event.readUInt8(6)
-
-      const number =
-        event.readUInt8(7)
-
-      const isInitial =
-        (rawType & 0x80) !== 0
-
-      const eventType =
-        rawType & 0x7f
-
-      if (isInitial) {
-        continue
-      }
-
-      if (eventType === 0x01) {
-        handleButton(
-          number,
-          value
-        )
-
-        continue
-      }
-
-      if (eventType === 0x02) {
-        const handledAsDpad =
-          handleDpad(
-            number,
-            value
-          )
-
-        if (!handledAsDpad) {
-          handleLeftStick(
-            number,
-            value
-          )
-        }
-      }
-    }
-  })
-
-  stream.on('error', (error) => {
-    /*
-     * Device removal commonly causes a stream
-     * error. The manager will begin searching
-     * for another controller afterward.
-     */
-    console.error(
-      'Controller stream error:',
-      error.message
-    )
-
-    handleDisconnect()
-  })
-
-  stream.on('close', () => {
-    handleDisconnect()
-  })
-
-  return stream
-}
-
-/*
- * Controller manager.
- *
- * Unlike the old implementation, this keeps
- * searching when no controller is available
- * and resumes searching after disconnection.
- */
 function startController({
-  onCommand,
-  onConnected,
-  onDisconnected,
+  onCommand, onConnected, onDisconnected, onStatus,
+  discover = discoverControllers,
+  open = file => fs.createReadStream(file, { highWaterMark: 64 }),
 } = {}) {
-  let activeStream = null
-  let activeDevicePath = null
+  let active = null
   let stopped = false
+  let status = null
+  let lastFailure = null
+
+  function report(next) {
+    if (status === next) return
+    status = next
+    onStatus?.(next)
+  }
 
   function scan() {
-    if (
-      stopped ||
-      activeStream
-    ) {
+    if (stopped || active) return
+    const { supported, status: fallback } = discover()
+    const device = supported.find(d => d.file !== lastFailure) ?? supported[0]
+    if (!device) {
+      report(fallback)
       return
     }
-
-    const devicePath =
-      findController()
-
-    if (!devicePath) {
-      return
+    const { file, mapping } = device
+    const session = { file, connected: false }
+    active = session
+    const input = createInput(mapping, command => {
+      if (active === session && session.connected) onCommand?.(command)
+    })
+    session.reset = input.reset
+    function disconnect(error) {
+      if (active !== session) return
+      active = null
+      input.reset()
+      session.stream?.destroy()
+      lastFailure = file
+      const denied = ['EACCES', 'EPERM'].includes(error?.code)
+      report(denied ? 'denied' : 'disconnected')
+      if (session.connected) onDisconnected?.()
     }
-
-    activeDevicePath =
-      devicePath
-
-    activeStream =
-      openController(
-        devicePath,
-        {
-          onCommand,
-
-          onConnected:
-            (connectedPath) => {
-              if (onConnected) {
-                onConnected(
-                  connectedPath
-                )
-              }
-            },
-
-          onDisconnected: () => {
-            /*
-             * Clear the active controller so
-             * the next discovery pass can
-             * reconnect it or find another.
-             */
-            activeStream = null
-            activeDevicePath = null
-
-            if (onDisconnected) {
-              onDisconnected()
-            }
-          },
-        }
-      )
+    try {
+      const stream = open(file)
+      session.stream = stream
+      stream.once('open', () => {
+        if (active !== session) return
+        session.connected = true
+        lastFailure = null
+        report('connected')
+        onConnected?.(file)
+      })
+      stream.on('data', chunk => {
+        if (active === session && session.connected) input.data(chunk)
+      })
+      stream.on('error', disconnect)
+      stream.once('end', disconnect)
+      stream.once('close', disconnect)
+    } catch (error) {
+      disconnect(error)
+    }
   }
 
-  /*
-   * Search immediately.
-   */
   scan()
-
-  /*
-   * Continue searching whenever no controller
-   * is currently active.
-   */
-  const discoveryTimer =
-    setInterval(
-      scan,
-      DISCOVERY_INTERVAL
-    )
-
-  /*
-   * Return a manager object instead of the raw
-   * stream. This gives us a clean shutdown API.
-   */
+  const timer = setInterval(scan, DISCOVERY_INTERVAL)
   return {
     stop() {
       stopped = true
-
-      clearInterval(
-        discoveryTimer
-      )
-
-      if (activeStream) {
-        activeStream.destroy()
-        activeStream = null
-      }
-
-      activeDevicePath = null
+      clearInterval(timer)
+      const previous = active
+      active = null
+      previous?.reset()
+      previous?.stream?.destroy()
+      status = 'disconnected'
     },
-
-    getConnectedDevice() {
-      return activeDevicePath
-    },
+    resetInput() { active?.reset() },
+    getStatus() { return status ?? 'searching' },
+    getConnectedDevice() { return active?.connected ? active.file : null },
   }
 }
 
-module.exports = {
-  findController,
-  startController,
-}
+module.exports = { findController, startController, discoverControllers }

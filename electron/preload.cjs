@@ -4,7 +4,11 @@ contextBridge.exposeInMainWorld('launcher', {
   platform: process.platform,
   version: '0.1.0',
 
-  getGames: () => ipcRenderer.invoke('games:getAll'),
+  getGames: async () => {
+    const games = await ipcRenderer.invoke('games:getAll')
+    ipcRenderer.send('console:ready')
+    return games
+  },
 
   getGameDetails: (gameId) =>
     ipcRenderer.invoke('games:getDetails', gameId),
@@ -18,11 +22,11 @@ contextBridge.exposeInMainWorld('launcher', {
   getDownloadTasks: () =>
     ipcRenderer.invoke('games:download-tasks'),
 
-  cancelGameInstall: (gameId) =>
-    ipcRenderer.invoke('games:cancel-install', gameId),
+  cancelGameInstall: (gameId, sourceId) =>
+    ipcRenderer.invoke('games:cancel-install', gameId, sourceId),
 
-  dismissDownloadTask: (gameId) =>
-    ipcRenderer.invoke('games:dismiss-download', gameId),
+  dismissDownloadTask: (gameId, sourceId) =>
+    ipcRenderer.invoke('games:dismiss-download', gameId, sourceId),
 
   getArtworkOptions: (gameId) =>
     ipcRenderer.invoke(
@@ -46,17 +50,14 @@ contextBridge.exposeInMainWorld('launcher', {
       gameId
     ),
 
-  installGame: (gameId) =>
+  installGame: (gameId, sourceId) =>
     ipcRenderer.invoke(
       'games:install',
-      gameId
+      gameId, sourceId
     ),
 
-  uninstallGame: (gameId) =>
-    ipcRenderer.invoke(
-      'games:uninstall',
-      gameId
-    ),
+  uninstallGame: (gameId, sourceId) => ipcRenderer.invoke('games:uninstall', gameId, sourceId),
+  checkRemoval: (gameId, sourceId) => ipcRenderer.invoke('games:check-removal', gameId, sourceId),
 
   launchGame: (gameId) =>
     ipcRenderer.invoke('games:launch', gameId),
@@ -170,6 +171,13 @@ contextBridge.exposeInMainWorld('launcher', {
       'games:runtime-status',
       gameId
     ),
+
+    getControllerStatus: () => ipcRenderer.invoke('controller:get-status'),
+    onControllerStatus: (callback) => {
+      const listener = (_event, status) => callback(status)
+      ipcRenderer.on('controller:status', listener)
+      return () => ipcRenderer.removeListener('controller:status', listener)
+    },
 
     onControllerCommand: (callback) => {
       const listener = (_event, command) => {

@@ -1,5 +1,10 @@
+import ControllerKeyboard from './ControllerKeyboard'
+import { controlsIn, focusControl, moveFocus } from './navigation'
+import { recoveryFor, waitForRemoval, type Recovery } from './recovery'
 import {
   useEffect,
+  useEffectEvent,
+  useLayoutEffect,
   useRef,
   useState,
 } from 'react'
@@ -48,12 +53,6 @@ import {
 } from 'simple-icons'
 import logoMark from './assets/finalform-icon.png'
 import './App.css'
-
-type Direction =
-  | 'up'
-  | 'down'
-  | 'left'
-  | 'right'
 
 type ArtworkOption = {
   id: number
@@ -207,6 +206,31 @@ function formatLastPlayed(value: string | null | undefined) {
   return date.toLocaleDateString([], { month: 'short', day: 'numeric', year: 'numeric' })
 }
 
+function isActiveDownload(task: DownloadTask) {
+  return task.state === 'installing' || task.state === 'downloading'
+}
+
+function InstallProgress({ task }: { task: DownloadTask }) {
+  const { progress, downloadedBytes, totalBytes } = task
+  const amount = totalBytes > 0 ? `${formatBytes(downloadedBytes)} / ${formatBytes(totalBytes)}`
+    : downloadedBytes > 0 ? formatBytes(downloadedBytes) : null
+  const label = `${storeLabel(task.store)} · ${task.phase}`
+  return (
+    <div className="install-progress">
+      <div className="install-progress-header">
+        <span>{label}</span>
+        {progress !== null && <span>{Math.min(99, Math.round(progress))}%</span>}
+      </div>
+      <div className="download-progress" role="progressbar" aria-label={`${task.title} · ${label}`}
+        aria-valuenow={progress ?? undefined}>
+        <i className={progress === null ? 'indeterminate' : undefined}
+          style={progress === null ? undefined : { width: `${progress}%` }} />
+      </div>
+      {amount && <small>{amount}</small>}
+    </div>
+  )
+}
+
 function preferredStoreName(game: GameDetails | null) {
   const ownedSources =
     game?.sources.filter((source) => source.owned) ?? []
@@ -246,7 +270,33 @@ function formatSyncTime(value: string | null | undefined) {
   })}`
 }
 
+const controllerLabels = {
+  searching: 'Checking controller…',
+  connected: 'Controller ready',
+  disconnected: 'No controller',
+  unsupported: 'Unsupported controller',
+  denied: 'Controller access denied',
+}
+
 function App() {
+  const [controllerStatus, setControllerStatus] = useState<ControllerStatus>('searching')
+  const controllerLabel = controllerLabels[controllerStatus]
+  const controllerReady = controllerStatus === 'connected'
+  useEffect(() => {
+    let useSnapshot = true
+    const unsubscribe = window.launcher.onControllerStatus(status => {
+      useSnapshot = false
+      setControllerStatus(status)
+    })
+    window.launcher.getControllerStatus().then(status => {
+      if (useSnapshot) setControllerStatus(status)
+    }).catch(error => console.error('Controller status unavailable', error))
+    return () => {
+      useSnapshot = false
+      unsubscribe()
+    }
+  }, [])
+
   const [activeView, setActiveView] =
     useState<HubView>('home')
 
@@ -356,30 +406,18 @@ function App() {
   const [loadingDetails, setLoadingDetails] =
     useState(false)
 
+  const pendingSession = useRef<number | null>(null)
+  const launchInFlight = useRef(false)
+  const [restorePlayFor, setRestorePlayFor] = useState<number | null>(null)
   const [runtimeStatus, setRuntimeStatus] =
     useState<
       'stopped' | 'launching' | 'running'
     >('stopped')
 
-  const [
-    installingGameId,
-    setInstallingGameId,
-  ] = useState<number | null>(null)
-
-  const [
-    installProgress,
-    setInstallProgress,
-  ] = useState(0)
-
-  const [
-    downloadedBytes,
-    setDownloadedBytes,
-  ] = useState(0)
-
-  const [
-    totalBytes,
-    setTotalBytes,
-  ] = useState(0)
+  const activeDownloads = downloadTasks.filter(isActiveDownload)
+  const [startingInstalls, setStartingInstalls] = useState<number[]>([])
+  const refreshDownloads = useRef<() => Promise<void>>(async () => {})
+  const [downloadWarning, setDownloadWarning] = useState(false)
 
   const [
     uninstallingGameId,
@@ -417,22 +455,27 @@ function App() {
     setActionState,
   ] = useState<
     | 'idle'
-    | 'installing'
     | 'uninstalling'
     | 'launching'
   >('idle')
 
-  const [
-    steamActionMessage,
-    setSteamActionMessage,
-  ] = useState<string | null>(null)
+  const [issue, setIssue] = useState<(Recovery & { gameId: number }) | null>(null)
+  const [hubIssue, setHubIssue] = useState<Recovery | null>(null)
+  const [libraryUnavailable, setLibraryUnavailable] = useState(false)
+
+  function openServices() {
+    setSettingsTab('services')
+    navigateTo('settings')
+    pendingFocus.current = '.service-list button:not(:disabled)'
+  }
 
   const [epicConnected, setEpicConnected] =
     useState(false)
   const epicConnectedRef = useRef(false)
   const activeViewRef = useRef<HubView>('home')
-  const sidebarRefs = useRef<(HTMLButtonElement | null)[]>([])
-  const searchInputRef = useRef<HTMLInputElement | null>(null)
+  const history = useRef<HubView[]>([])
+  const requestId = useRef(0)
+  const [keyboard, setKeyboard] = useState<'search' | 'profile' | null>(null)
 
   useEffect(() => {
     activeViewRef.current = activeView
@@ -448,64 +491,15 @@ function App() {
   }, [compactMode])
 
   function navigateTo(view: HubView) {
+    if (activeView !== view) history.current = [...history.current.slice(-19), activeView]
+    requestId.current++
+    setLoadingDetails(false)
+    returnControl.current = null
+    pendingFocus.current = activeView !== view || selectedGame ? '.hub-nav-item.active' : null
     setSelectedGame(null)
+    setHubIssue(null)
     setActiveView(view)
     setLibraryMessage(null)
-  }
-
-  function moveSpatialFocus(direction: Direction) {
-    const controls = Array.from(
-      document.querySelectorAll<HTMLElement>(
-        '[data-controller-focus]:not(:disabled)'
-      )
-    ).filter((element) => element.getClientRects().length > 0)
-
-    if (controls.length === 0) return
-
-    const current = document.activeElement as HTMLElement | null
-    const currentIndex = controls.indexOf(current as HTMLElement)
-
-    if (currentIndex < 0) {
-      controls[0].focus()
-      return
-    }
-
-    const currentRect = controls[currentIndex].getBoundingClientRect()
-    const currentX = currentRect.left + currentRect.width / 2
-    const currentY = currentRect.top + currentRect.height / 2
-    let target: HTMLElement | null = null
-    let bestScore = Number.POSITIVE_INFINITY
-
-    for (const control of controls) {
-      if (control === controls[currentIndex]) continue
-      const rect = control.getBoundingClientRect()
-      const x = rect.left + rect.width / 2
-      const y = rect.top + rect.height / 2
-      const dx = x - currentX
-      const dy = y - currentY
-      const inDirection =
-        direction === 'left' ? dx < -2 :
-        direction === 'right' ? dx > 2 :
-        direction === 'up' ? dy < -2 : dy > 2
-
-      if (!inDirection) continue
-
-      const primary = direction === 'left' || direction === 'right'
-        ? Math.abs(dx)
-        : Math.abs(dy)
-      const secondary = direction === 'left' || direction === 'right'
-        ? Math.abs(dy)
-        : Math.abs(dx)
-      const score = primary + secondary * 1.7
-
-      if (score < bestScore) {
-        bestScore = score
-        target = control
-      }
-    }
-
-    target?.focus()
-    target?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
   }
 
   useEffect(() => {
@@ -640,184 +634,39 @@ function App() {
     setArtworkLoading,
   ] = useState(false)
 
-  const [
-    artworkIndex,
-    setArtworkIndex,
-  ] = useState(0)
-
-  /*
-   * Library refs.
-   */
-  const gameCardRefs =
-    useRef<
-      (HTMLButtonElement | null)[]
-    >([])
-
-  const lastFocusedGameIndex =
-    useRef(0)
-
-  /*
-   * Details refs.
-   *
-   * 0 = Play / Install
-   * 1 = Uninstall (when installed)
-   * 2 = Change Artwork
-   */
   const playButtonRef =
     useRef<HTMLButtonElement | null>(
       null
     )
 
-  const artworkButtonRef =
-    useRef<HTMLButtonElement | null>(
-      null
-    )
-
-  const uninstallButtonRef =
-    useRef<HTMLButtonElement | null>(
-      null
-    )
-
-  const installConfirmCancelRef =
-    useRef<HTMLButtonElement | null>(
-      null
-    )
-
-  const installConfirmInstallRef =
-    useRef<HTMLButtonElement | null>(
-      null
-    )
-
-  const uninstallConfirmCancelRef =
-    useRef<HTMLButtonElement | null>(
-      null
-    )
-
-  const uninstallConfirmUninstallRef =
-    useRef<HTMLButtonElement | null>(
-      null
-    )
-
-  const detailsActionIndex =
-    useRef(0)
-
-  const installChoiceRef =
-    useRef<'cancel' | 'install'>(
-      'cancel'
-    )
-
-  const uninstallChoiceRef =
-    useRef<'cancel' | 'uninstall'>(
-      'cancel'
-    )
-
-  /*
-   * Artwork picker refs.
-   */
-  const artworkOptionRefs =
-    useRef<
-      (HTMLButtonElement | null)[]
-    >([])
-
-  /*
-   * Current-state refs.
-   *
-   * Controller subscription is created
-   * once, so it reads current state from
-   * refs instead of stale React closures.
-   */
-  const gamesRef =
-    useRef<Game[]>([])
-
-  const selectedGameRef =
-    useRef<GameDetails | null>(null)
-
-  const showInstallConfirmRef =
-    useRef(false)
-
-  const showUninstallConfirmRef =
-    useRef(false)
-
-  const artworkPickerOpenRef =
-    useRef(false)
-
-  const artworkOptionsRef =
-    useRef<ArtworkOption[]>([])
-
-  const artworkIndexRef =
-    useRef(0)
-
-  useEffect(() => {
-    gamesRef.current = games
-  }, [games])
-
-  useEffect(() => {
-    selectedGameRef.current =
-      selectedGame
+  const selectedGameRef = useRef<GameDetails | null>(null)
+  const artworkRequest = useRef(0)
+  useLayoutEffect(() => {
+    selectedGameRef.current = selectedGame
   }, [selectedGame])
-
-  useEffect(() => {
-    if (selectedGame) {
-      setShowUninstallConfirm(false)
-    }
-  }, [selectedGame])
-
-  useEffect(() => {
-    installChoiceRef.current =
-      installChoice
-  }, [installChoice])
-
-  useEffect(() => {
-    showInstallConfirmRef.current =
-      showInstallConfirm
-  }, [showInstallConfirm])
-
-  useEffect(() => {
-    showUninstallConfirmRef.current =
-      showUninstallConfirm
-  }, [showUninstallConfirm])
-
-  useEffect(() => {
-    artworkPickerOpenRef.current =
-      artworkPickerOpen
-  }, [artworkPickerOpen])
-
-  useEffect(() => {
-    artworkOptionsRef.current =
-      artworkOptions
-  }, [artworkOptions])
-
-  useEffect(() => {
-    artworkIndexRef.current =
-      artworkIndex
-  }, [artworkIndex])
-
-  useEffect(() => {
-    uninstallChoiceRef.current =
-      uninstallChoice
-  }, [uninstallChoice])
 
   /*
    * Load library.
    */
   useEffect(() => {
-    window.launcher
-      .getGames()
-      .then(setGames)
-      .catch((error) => {
-        console.error(
-          'Failed to load games:',
-          error
-        )
-      })
-  }, [])
-
-  useEffect(() => {
-    return window.launcher.onLibraryChanged(() => {
-      window.launcher.getGames().then(setGames).catch((error) => {
-        console.error('Failed to refresh games:', error)
-      })
-    })
+    let cancelled = false
+    async function loadGames() {
+      try {
+        const items = await window.launcher.getGames()
+        if (!cancelled) {
+          setGames(items)
+          setLibraryUnavailable(false)
+        }
+      } catch {
+        if (!cancelled) setLibraryUnavailable(true)
+      }
+    }
+    void loadGames()
+    const unsubscribe = window.launcher.onLibraryChanged(loadGames)
+    return () => {
+      cancelled = true
+      unsubscribe()
+    }
   }, [])
 
   useEffect(() => {
@@ -846,24 +695,64 @@ function App() {
     }
   }, [])
 
+  // One serial poll feeds both views, including tasks restored after a restart.
   useEffect(() => {
     let cancelled = false
-
+    let timer: number
+    let previous: DownloadTask[] = []
     async function refreshDownloadTasks() {
       try {
-        const tasks = await window.launcher.getDownloadTasks()
-        if (!cancelled) setDownloadTasks(tasks)
+        const snapshot = await window.launcher.getDownloadTasks()
+        const tasks = snapshot.map(task => {
+          if (!task.unavailable) return task
+          const last = previous.find(old => old.source_id === task.source_id && isActiveDownload(old))
+          if (!last || last.progress === null) return task
+          return { ...task, progress: last.progress, downloadedBytes: last.downloadedBytes,
+            totalBytes: last.totalBytes, phase: 'Last known progress · Retrying status check' }
+        })
+        if (cancelled) return
+        setDownloadWarning(false)
+        setDownloadTasks(tasks)
+        const finished = new Set(tasks.filter(t => t.state === 'installed').map(t => t.game_id))
+        for (const old of previous) {
+          if (isActiveDownload(old) && !tasks.some(t => t.source_id === old.source_id)) {
+            finished.add(old.game_id)
+          }
+        }
+        if (finished.size) {
+          const games = await window.launcher.getGames()
+          if (cancelled) return
+          setGames(games)
+          const id = selectedGameRef.current?.id
+          if (id !== undefined && finished.has(id)) {
+            const details = await window.launcher.getGameDetails(id)
+            if (!cancelled && details) {
+              setSelectedGame(current => current?.id === id ? details : current)
+            }
+          }
+        }
+        previous = tasks
       } catch (error) {
+        if (!cancelled) setDownloadWarning(true)
         console.error('Failed to load download tasks:', error)
+      } finally {
+        if (!cancelled) timer = window.setTimeout(scheduleRefresh, 1200)
       }
     }
-
-    refreshDownloadTasks()
-    const interval = window.setInterval(refreshDownloadTasks, 1200)
-
+    let chain = Promise.resolve()
+    function scheduleRefresh() {
+      window.clearTimeout(timer)
+      chain = chain.then(async () => {
+        window.clearTimeout(timer)
+        if (!cancelled) await refreshDownloadTasks()
+      })
+      return chain
+    }
+    refreshDownloads.current = scheduleRefresh
+    void scheduleRefresh()
     return () => {
       cancelled = true
-      window.clearInterval(interval)
+      window.clearTimeout(timer)
     }
   }, [])
 
@@ -897,78 +786,16 @@ function App() {
     return () => { cancelled = true }
   }, [selectedGame])
 
-  /*
-   * Restore library focus after
-   * leaving details.
-   */
   useEffect(() => {
-    if (
-      selectedGame ||
-      activeView !== 'library' ||
-      games.length === 0
-    ) {
-      return
-    }
-
-    requestAnimationFrame(() => {
-      const index =
-        Math.min(
-          lastFocusedGameIndex.current,
-          games.length - 1
-        )
-
-      gameCardRefs.current[
-        index
-      ]?.focus()
+    if (keyboard || showInstallConfirm || showUninstallConfirm || restorePlayFor === null || runtimeStatus !== 'stopped' || actionState !== 'idle' || startingInstalls.includes(restorePlayFor)) return
+    const frame = requestAnimationFrame(() => {
+      if (selectedGame?.id === restorePlayFor && !artworkPickerOpen) {
+        playButtonRef.current?.focus()
+      }
+      setRestorePlayFor(null)
     })
-  }, [activeView, games, selectedGame])
-
-  /*
-   * Default details focus = primary
-   * Play / Install action.
-   */
-  useEffect(() => {
-    if (!selectedGame) {
-      return
-    }
-
-    detailsActionIndex.current = 0
-
-    requestAnimationFrame(() => {
-      playButtonRef.current?.focus()
-    })
-  }, [selectedGame])
-
-  /*
-   * Once artwork has loaded, focus
-   * the selected artwork card.
-   */
-  useEffect(() => {
-    if (
-      !artworkPickerOpen ||
-      artworkLoading ||
-      artworkOptions.length === 0
-    ) {
-      return
-    }
-
-    const safeIndex =
-      Math.min(
-        artworkIndex,
-        artworkOptions.length - 1
-      )
-
-    requestAnimationFrame(() => {
-      artworkOptionRefs.current[
-        safeIndex
-      ]?.focus()
-    })
-  }, [
-    artworkPickerOpen,
-    artworkLoading,
-    artworkOptions,
-    artworkIndex,
-  ])
+    return () => cancelAnimationFrame(frame)
+  }, [keyboard, showInstallConfirm, showUninstallConfirm, restorePlayFor, selectedGame, runtimeStatus, actionState, artworkPickerOpen, startingInstalls])
 
   /*
    * Runtime status watcher.
@@ -990,9 +817,15 @@ function App() {
             )
 
         if (!cancelled) {
-          setRuntimeStatus(
-            result.status
-          )
+          setRuntimeStatus(result.status)
+          if (result.status === 'stopped' && result.sessionId !== null &&
+              result.sessionId === pendingSession.current) {
+            pendingSession.current = null
+            setRestorePlayFor(selectedGame!.id)
+            if (result.failed) {
+              setIssue({ gameId: selectedGame!.id, ...recoveryFor(null, 'launch') })
+            }
+          }
         }
       } catch (error) {
         console.error(
@@ -1016,1070 +849,160 @@ function App() {
     }
   }, [selectedGame])
 
-  /*
-   * Installation watcher.
-   *
-   * While an installation is pending,
-   * periodically rescan Steam manifests.
-   * Once Steam reports the game as
-   * installed, refresh details/library.
-   */
-  useEffect(() => {
-    if (installingGameId === null) {
-      return
-    }
+  const page = selectedGame ? 'game-' + selectedGame.id : activeView
+  const previousPage = useRef('')
+  const returnControl = useRef<string | null>(null)
+  const pendingFocus = useRef<string | null>(null)
+  const lastPosition = useRef(0)
+  const activeDialog = useRef<Element | null>(null)
 
-    setActionState('installing')
-
-    let cancelled = false
-
-    async function checkInstallation() {
-      try {
-        const status =
-          await window.launcher
-            .getGameInstallStatus(
-              installingGameId!
-            )
-
-        if (cancelled) {
-          return
-        }
-
-        const nextProgress = Math.max(
-          0,
-          Math.min(
-            100,
-            status.progress ?? 0
-          )
-        )
-
-        setInstallProgress(nextProgress)
-        setDownloadedBytes(
-          status.downloadedBytes ?? 0
-        )
-        setTotalBytes(
-          status.totalBytes ?? 0
-        )
-
-        if (status.state === 'cancelled') {
-          setInstallingGameId(null)
-          setActionState('idle')
-          setSteamActionMessage('Install cancelled.')
-          setDownloadTasks(await window.launcher.getDownloadTasks())
-          return
-        }
-
-        if (
-          (status.state === 'failed' || status.state === 'unknown') &&
-          status.error
-        ) {
-          setInstallingGameId(null)
-          setActionState('idle')
-          setSteamActionMessage(
-            `Install failed: ${status.error}`
-          )
-          setDownloadTasks(await window.launcher.getDownloadTasks())
-          return
-        }
-
-        if (
-          status.state !==
-          'installed'
-        ) {
-          return
-        }
-
-        console.log(
-          'Steam installation complete'
-        )
-
-        await window.launcher
-          .syncSteam()
-
-        const updatedGame =
-          await window.launcher
-            .getGameDetails(
-              installingGameId!
-            )
-
-        const updatedGames =
-          await window.launcher
-            .getGames()
-
-        if (cancelled) {
-          return
-        }
-
-        if (updatedGame) {
-          setSelectedGame(
-            updatedGame
-          )
-        }
-
-        setGames(
-          updatedGames
-        )
-
-        setInstallProgress(100)
-        setDownloadedBytes(
-          status.downloadedBytes ?? 0
-        )
-        setTotalBytes(
-          status.totalBytes ?? 0
-        )
-
-        setInstallingGameId(
-          null
-        )
-        setActionState('idle')
-        setSteamActionMessage(null)
-
-        await window.launcher.showWindow()
-      } catch (error) {
-        console.error(
-          'Failed to check installation:',
-          error
-        )
+  // Only change focus on transitions or if the focused control disappeared.
+  // Refreshes of the library, artwork or task list must not steal focus.
+  useLayoutEffect(() => {
+    const dialog = document.querySelector('[role="dialog"]')
+    const changed = page !== previousPage.current
+    const opened = dialog !== activeDialog.current
+    previousPage.current = page
+    activeDialog.current = dialog
+    if (dialog) {
+      if (!dialog.contains(document.activeElement)) {
+        const controls = controlsIn(dialog)
+        focusControl(controls[opened ? 0 : Math.min(lastPosition.current, controls.length - 1)])
       }
-    }
-
-    checkInstallation()
-
-    const interval =
-      window.setInterval(
-        checkInstallation,
-        1000
-      )
-
-    return () => {
-      cancelled = true
-
-      window.clearInterval(
-        interval
-      )
-    }
-  }, [installingGameId])
-
-  /*
-   * Back behavior.
-   *
-   * Escape / Backspace closes artwork
-   * first, then returns to Library.
-   */
-  useEffect(() => {
-    if (!selectedGame) {
       return
     }
-
-    function handleBack(
-      event: KeyboardEvent
-    ) {
-      if (
-        event.key !== 'Escape' &&
-        event.key !== 'Backspace'
-      ) {
+    if (changed && !selectedGame) document.querySelector('.hub-page')?.scrollTo(0, 0)
+    const requested = pendingFocus.current
+    pendingFocus.current = null
+    if (requested) {
+      const target = document.querySelector<HTMLElement>(requested)
+      if (target && !target.matches(':disabled')) {
+        focusControl(target)
         return
       }
+    }
+    if (!changed && document.activeElement !== document.body &&
+        !document.activeElement?.matches(':disabled')) return
+    if ((changed || opened) && selectedGame) {
+      focusControl(document.querySelector<HTMLElement>('.details-actions button:enabled, .recovery-card button:enabled')
+        ?? document.querySelector('.back-button'))
+    } else if (changed) {
+      const origin = returnControl.current
+      returnControl.current = null
+      focusControl((origin && document.querySelector<HTMLElement>(origin)) ||
+        document.querySelector<HTMLElement>('.hub-nav-item.active'))
+    } else {
+      const controls = controlsIn(document)
+      focusControl(controls[Math.min(lastPosition.current, controls.length - 1)])
+    }
+  })
 
+  function closeKeyboard(value?: string) {
+    setKeyboard(null)
+    if (keyboard === 'profile') {
+      if (value !== undefined) setProfileName(value)
+      pendingFocus.current = '[data-entry="profile"]'
+    } else if (value !== undefined) {
+      setLibrarySearch(value)
+      setLibraryFilter('all')
+      navigateTo('library')
+      pendingFocus.current = '.library-all-section .hub-game-card, .library-all-section .empty-state button'
+    } else pendingFocus.current = '[data-entry="search"]'
+  }
+
+  const handleController = useEffectEvent((command: ControllerCommand) => {
+    const dialog = document.querySelector('[role="dialog"]')
+    if (command === 'back') {
+      if (keyboard) closeKeyboard()
+      else if (showInstallConfirm) closeInstallConfirmation()
+      else if (showUninstallConfirm) closeUninstallConfirmation()
+      else if (artworkPickerOpen) closeArtworkPicker()
+      else if (loadingDetails) {
+        requestId.current++
+        setLoadingDetails(false)
+      } else if (selectedGame) setSelectedGame(null)
+      else if (hubIssue) setHubIssue(null)
+      else if (libraryMessage) setLibraryMessage(null)
+      else if (activeView === 'library' && librarySearch) {
+        setLibrarySearch('')
+        pendingFocus.current = '[data-entry="search"]'
+      } else {
+        const prior = history.current.pop()
+        setActiveView(prior ?? 'home')
+        pendingFocus.current = '.hub-nav-item.active'
+        if (!prior && activeView === 'home') {
+          pendingFocus.current = null
+          focusControl(document.querySelector('.hub-nav-item.active'))
+        }
+      }
+      return
+    }
+    if (command === 'menu') {
+      if (!dialog) {
+        setSettingsTab('account')
+        navigateTo('settings')
+        pendingFocus.current = '.settings-tab.active'
+      }
+      return
+    }
+    const controls = controlsIn(dialog ?? document)
+    const index = controls.findIndex(el => el === document.activeElement)
+    if (command === 'select') {
+      if (index < 0) {
+        focusControl(controls[0])
+        return
+      }
+      lastPosition.current = index
+      const control = controls[index]
+      if (control instanceof HTMLInputElement) {
+        requestId.current++
+        setLoadingDetails(false)
+        setKeyboard(control.dataset.entry === 'profile' ? 'profile' : 'search')
+      } else control.click()
+      return
+    }
+    moveFocus(controls, command)
+  })
+
+  useEffect(() => {
+    const unsubscribe = window.launcher.onControllerCommand(command => {
+      document.body.classList.add('using-controller')
+      handleController(command)
+    })
+    function pointer() { document.body.classList.remove('using-controller') }
+    function keydown(event: KeyboardEvent) {
+      if (event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey || event.isComposing) return
+      const input = event.target instanceof HTMLInputElement
+      const dialog = document.querySelector('[role="dialog"]')
+      if (event.key === 'Tab' && dialog) {
+        const controls = controlsIn(dialog)
+        const i = controls.findIndex(el => el === document.activeElement)
+        event.preventDefault()
+        focusControl(controls[(i + (event.shiftKey ? -1 : 1) + controls.length) % controls.length])
+        return
+      }
+      if (input && event.key !== 'Escape') return
+      if (event.key === '/' && !dialog) {
+        event.preventDefault()
+        focusControl(document.querySelector('[data-entry="search"]'))
+        return
+      }
+      const map: Record<string, ControllerCommand> = {
+        ArrowUp: 'up', ArrowDown: 'down', ArrowLeft: 'left', ArrowRight: 'right',
+        Escape: 'back', Backspace: 'back',
+      }
+      if (!map[event.key]) return
       event.preventDefault()
-
-      if (
-        showUninstallConfirmRef.current
-      ) {
-        closeUninstallConfirmation()
-        return
-      }
-
-      if (
-        artworkPickerOpenRef.current
-      ) {
-        closeArtworkPicker()
-        return
-      }
-
-      setSelectedGame(null)
+      if (input) focusControl(document.querySelector('.hub-nav-item.active'))
+      else if (!event.repeat || map[event.key] !== 'back') handleController(map[event.key])
     }
-
-    window.addEventListener(
-      'keydown',
-      handleBack
-    )
-
+    window.addEventListener('keydown', keydown)
+    window.addEventListener('pointerdown', pointer)
     return () => {
-      window.removeEventListener(
-        'keydown',
-        handleBack
-      )
+      unsubscribe()
+      window.removeEventListener('keydown', keydown)
+      window.removeEventListener('pointerdown', pointer)
     }
-  }, [selectedGame])
-
-  /*
-   * Library spatial navigation.
-   */
-  function moveGameFocus(
-    direction: Direction,
-    index: number
-  ) {
-    const currentCard =
-      gameCardRefs.current[index]
-
-    const currentGames =
-      gamesRef.current
-
-    if (
-      !currentCard ||
-      currentGames.length === 0
-    ) {
-      return
-    }
-
-    let nextIndex = index
-
-    if (direction === 'right') {
-      nextIndex = Math.min(
-        index + 1,
-        currentGames.length - 1
-      )
-    }
-
-    if (direction === 'left') {
-      nextIndex = Math.max(
-        index - 1,
-        0
-      )
-    }
-
-    if (direction === 'down') {
-      const currentTop =
-        currentCard.offsetTop
-
-      const nextRowIndex =
-        gameCardRefs.current.findIndex(
-          (card, cardIndex) =>
-            cardIndex > index &&
-            card !== null &&
-            card.offsetTop >
-              currentTop
-        )
-
-      if (nextRowIndex !== -1) {
-        const nextRowTop =
-          gameCardRefs.current[
-            nextRowIndex
-          ]?.offsetTop
-
-        const candidates =
-          gameCardRefs.current
-            .map(
-              (
-                card,
-                cardIndex
-              ) => ({
-                card,
-                cardIndex,
-              })
-            )
-            .filter(
-              ({ card }) =>
-                card !== null &&
-                card.offsetTop ===
-                  nextRowTop
-            )
-
-        const currentCenter =
-          currentCard.offsetLeft +
-          currentCard.offsetWidth / 2
-
-        let closest =
-          candidates[0]
-
-        for (
-          const candidate
-          of candidates
-        ) {
-          if (
-            !candidate?.card ||
-            !closest?.card
-          ) {
-            continue
-          }
-
-          const candidateCenter =
-            candidate.card.offsetLeft +
-            candidate.card
-              .offsetWidth /
-              2
-
-          const closestCenter =
-            closest.card.offsetLeft +
-            closest.card
-              .offsetWidth /
-              2
-
-          if (
-            Math.abs(
-              candidateCenter -
-                currentCenter
-            ) <
-            Math.abs(
-              closestCenter -
-                currentCenter
-            )
-          ) {
-            closest = candidate
-          }
-        }
-
-        if (closest) {
-          nextIndex =
-            closest.cardIndex
-        }
-      }
-    }
-
-    if (direction === 'up') {
-      const currentTop =
-        currentCard.offsetTop
-
-      const previousCards =
-        gameCardRefs.current
-          .map(
-            (
-              card,
-              cardIndex
-            ) => ({
-              card,
-              cardIndex,
-            })
-          )
-          .filter(
-            ({ card }) =>
-              card !== null &&
-              card.offsetTop <
-                currentTop
-          )
-
-      if (
-        previousCards.length > 0
-      ) {
-        const previousRowTop =
-          Math.max(
-            ...previousCards.map(
-              ({ card }) =>
-                card!.offsetTop
-            )
-          )
-
-        const candidates =
-          previousCards.filter(
-            ({ card }) =>
-              card!.offsetTop ===
-                previousRowTop
-          )
-
-        const currentCenter =
-          currentCard.offsetLeft +
-          currentCard.offsetWidth / 2
-
-        let closest =
-          candidates[0]
-
-        for (
-          const candidate
-          of candidates
-        ) {
-          if (
-            !candidate?.card ||
-            !closest?.card
-          ) {
-            continue
-          }
-
-          const candidateCenter =
-            candidate.card.offsetLeft +
-            candidate.card
-              .offsetWidth /
-              2
-
-          const closestCenter =
-            closest.card.offsetLeft +
-            closest.card
-              .offsetWidth /
-              2
-
-          if (
-            Math.abs(
-              candidateCenter -
-                currentCenter
-            ) <
-            Math.abs(
-              closestCenter -
-                currentCenter
-            )
-          ) {
-            closest = candidate
-          }
-        }
-
-        if (closest) {
-          nextIndex =
-            closest.cardIndex
-        }
-      }
-    }
-
-    lastFocusedGameIndex.current =
-      nextIndex
-
-    gameCardRefs.current[
-      nextIndex
-    ]?.focus()
-  }
-
-  /*
-   * Details navigation.
-   *
-   * 0 = Play / Install
-   * 1 = Uninstall (when installed)
-   * 2 = Change Artwork
-   */
-  function moveDetailsFocus(
-    direction: Direction
-  ) {
-    if (
-      !['up', 'down', 'left', 'right'].includes(
-        direction
-      )
-    ) {
-      return
-    }
-
-    const hasUninstallAction =
-      selectedGameRef.current?.sources.some(
-        (source) =>
-          source.install_state ===
-          'installed'
-      ) &&
-      runtimeStatus === 'stopped'
-
-    const actionCount =
-      hasUninstallAction ? 3 : 2
-
-    if (direction === 'up' || direction === 'left') {
-      detailsActionIndex.current =
-        detailsActionIndex.current <= 0
-          ? actionCount - 1
-          : detailsActionIndex.current - 1
-    }
-
-    if (
-      direction === 'down' ||
-      direction === 'right'
-    ) {
-      detailsActionIndex.current =
-        detailsActionIndex.current >=
-        actionCount - 1
-          ? 0
-          : detailsActionIndex.current + 1
-    }
-
-    if (
-      detailsActionIndex.current === 0
-    ) {
-      playButtonRef.current?.focus()
-      return
-    }
-
-    if (
-      detailsActionIndex.current === 1 &&
-      hasUninstallAction
-    ) {
-      uninstallButtonRef.current?.focus()
-      return
-    }
-
-    artworkButtonRef.current?.focus()
-  }
-
-  /*
-   * Artwork spatial navigation.
-   */
-  function moveArtworkFocus(
-    direction: Direction
-  ) {
-    const options =
-      artworkOptionsRef.current
-
-    if (options.length === 0) {
-      return
-    }
-
-    let currentIndex =
-      Math.min(
-        artworkIndexRef.current,
-        options.length - 1
-      )
-
-    let nextIndex =
-      currentIndex
-
-    if (direction === 'left') {
-      nextIndex = Math.max(
-        0,
-        currentIndex - 1
-      )
-    }
-
-    if (direction === 'right') {
-      nextIndex = Math.min(
-        options.length - 1,
-        currentIndex + 1
-      )
-    }
-
-    if (
-      direction === 'up' ||
-      direction === 'down'
-    ) {
-      const currentCard =
-        artworkOptionRefs.current[
-          currentIndex
-        ]
-
-      if (!currentCard) {
-        return
-      }
-
-      const currentTop =
-        currentCard.offsetTop
-
-      const cards =
-        artworkOptionRefs.current
-          .map(
-            (
-              card,
-              index
-            ) => ({
-              card,
-              index,
-            })
-          )
-          .filter(
-            (
-              item
-            ): item is {
-              card: HTMLButtonElement
-              index: number
-            } =>
-              item.card !== null
-          )
-
-      const targetCards =
-        cards.filter(
-          ({ card }) =>
-            direction === 'down'
-              ? card.offsetTop >
-                currentTop
-              : card.offsetTop <
-                currentTop
-        )
-
-      if (
-        targetCards.length > 0
-      ) {
-        const targetTop =
-          direction === 'down'
-            ? Math.min(
-                ...targetCards.map(
-                  ({ card }) =>
-                    card.offsetTop
-                )
-              )
-            : Math.max(
-                ...targetCards.map(
-                  ({ card }) =>
-                    card.offsetTop
-                )
-              )
-
-        const candidates =
-          targetCards.filter(
-            ({ card }) =>
-              card.offsetTop ===
-                targetTop
-          )
-
-        const currentCenter =
-          currentCard.offsetLeft +
-          currentCard.offsetWidth / 2
-
-        let closest =
-          candidates[0]
-
-        for (
-          const candidate
-          of candidates
-        ) {
-          if (!closest) {
-            closest = candidate
-            continue
-          }
-
-          const candidateCenter =
-            candidate.card.offsetLeft +
-            candidate.card
-              .offsetWidth /
-              2
-
-          const closestCenter =
-            closest.card.offsetLeft +
-            closest.card
-              .offsetWidth /
-              2
-
-          if (
-            Math.abs(
-              candidateCenter -
-                currentCenter
-            ) <
-            Math.abs(
-              closestCenter -
-                currentCenter
-            )
-          ) {
-            closest = candidate
-          }
-        }
-
-        if (closest) {
-          nextIndex =
-            closest.index
-        }
-      }
-    }
-
-    artworkIndexRef.current =
-      nextIndex
-
-    setArtworkIndex(
-      nextIndex
-    )
-
-    artworkOptionRefs.current[
-      nextIndex
-    ]?.focus()
-  }
-
-  /*
-   * Keyboard navigation for library.
-   */
-  function handleGameKeyDown(
-    event:
-      React.KeyboardEvent<HTMLButtonElement>,
-    index: number
-  ) {
-    let direction:
-      | Direction
-      | null = null
-
-    switch (event.key) {
-      case 'ArrowRight':
-        direction = 'right'
-        break
-
-      case 'ArrowLeft':
-        direction = 'left'
-        break
-
-      case 'ArrowDown':
-        direction = 'down'
-        break
-
-      case 'ArrowUp':
-        direction = 'up'
-        break
-
-      default:
-        return
-    }
-
-    event.preventDefault()
-
-    moveGameFocus(
-      direction,
-      index
-    )
-  }
-
-  /*
-   * Keyboard navigation for details
-   * and artwork picker.
-   */
-  useEffect(() => {
-    function handleNavigation(
-      event: KeyboardEvent
-    ) {
-      const directionMap:
-        Record<
-          string,
-          Direction | undefined
-        > = {
-          ArrowUp: 'up',
-          ArrowDown: 'down',
-          ArrowLeft: 'left',
-          ArrowRight: 'right',
-        }
-
-      const direction =
-        directionMap[event.key]
-
-      if (!direction) {
-        return
-      }
-
-      if (
-        artworkPickerOpenRef.current
-      ) {
-        event.preventDefault()
-
-        moveArtworkFocus(
-          direction
-        )
-
-        return
-      }
-
-      if (
-        showInstallConfirmRef.current
-      ) {
-        if (
-          direction === 'left' ||
-          direction === 'right'
-        ) {
-          event.preventDefault()
-
-          const nextChoice =
-            installChoiceRef.current ===
-            'cancel'
-              ? 'install'
-              : 'cancel'
-
-          setInstallChoice(nextChoice)
-
-          requestAnimationFrame(() => {
-            if (nextChoice === 'cancel') {
-              installConfirmCancelRef.current?.focus()
-            } else {
-              installConfirmInstallRef.current?.focus()
-            }
-          })
-        }
-
-        return
-      }
-
-      if (
-        showUninstallConfirmRef.current
-      ) {
-        if (
-          direction === 'left' ||
-          direction === 'right'
-        ) {
-          event.preventDefault()
-
-          const nextChoice =
-            uninstallChoiceRef.current ===
-            'cancel'
-              ? 'uninstall'
-              : 'cancel'
-
-          setUninstallChoice(nextChoice)
-
-          requestAnimationFrame(() => {
-            if (nextChoice === 'cancel') {
-              uninstallConfirmCancelRef.current?.focus()
-            } else {
-              uninstallConfirmUninstallRef.current?.focus()
-            }
-          })
-        }
-
-        return
-      }
-
-      if (
-        selectedGameRef.current
-      ) {
-        const focused = document.activeElement
-        if (
-          focused instanceof Element &&
-          focused.closest('.hub-sidebar, .hub-topbar')
-        ) {
-          event.preventDefault()
-          moveSpatialFocus(direction)
-          return
-        }
-
-        event.preventDefault()
-
-        moveDetailsFocus(
-          direction
-        )
-      }
-    }
-
-    window.addEventListener(
-      'keydown',
-      handleNavigation
-    )
-
-    return () => {
-      window.removeEventListener(
-        'keydown',
-        handleNavigation
-      )
-    }
-  }, [])
-
-  /*
-   * Controller navigation.
-   *
-   * Priority:
-   * 1. Artwork picker
-   * 2. Details
-   * 3. Library
-   */
-  useEffect(() => {
-    const unsubscribe =
-      window.launcher
-        .onControllerCommand(
-          (command) => {
-            /*
-             * ARTWORK PICKER
-             */
-            if (
-              artworkPickerOpenRef.current
-            ) {
-              if (
-                command === 'up' ||
-                command === 'down' ||
-                command === 'left' ||
-                command === 'right'
-              ) {
-                moveArtworkFocus(
-                  command
-                )
-
-                return
-              }
-
-              if (
-                command === 'select'
-              ) {
-                const index =
-                  artworkIndexRef.current
-
-                artworkOptionRefs
-                  .current[
-                    index
-                  ]?.click()
-
-                return
-              }
-
-              if (
-                command === 'back'
-              ) {
-                closeArtworkPicker()
-              }
-
-              return
-            }
-
-            if (
-              showInstallConfirmRef.current
-            ) {
-              if (
-                command === 'left' ||
-                command === 'right'
-              ) {
-                const nextChoice =
-                  installChoiceRef.current ===
-                  'cancel'
-                    ? 'install'
-                    : 'cancel'
-
-                setInstallChoice(nextChoice)
-
-                requestAnimationFrame(() => {
-                  if (nextChoice === 'cancel') {
-                    installConfirmCancelRef.current?.focus()
-                  } else {
-                    installConfirmInstallRef.current?.focus()
-                  }
-                })
-
-                return
-              }
-
-              if (
-                command === 'select'
-              ) {
-                if (
-                  installChoiceRef.current ===
-                  'install'
-                ) {
-                  confirmInstallGame()
-                } else {
-                  closeInstallConfirmation()
-                }
-
-                return
-              }
-
-              if (
-                command === 'back'
-              ) {
-                closeInstallConfirmation()
-              }
-
-              return
-            }
-
-            if (
-              showUninstallConfirmRef.current
-            ) {
-              if (
-                command === 'left' ||
-                command === 'right'
-              ) {
-                const nextChoice =
-                  uninstallChoiceRef.current ===
-                  'cancel'
-                    ? 'uninstall'
-                    : 'cancel'
-
-                setUninstallChoice(nextChoice)
-
-                requestAnimationFrame(() => {
-                  if (nextChoice === 'cancel') {
-                    uninstallConfirmCancelRef.current?.focus()
-                  } else {
-                    uninstallConfirmUninstallRef.current?.focus()
-                  }
-                })
-
-                return
-              }
-
-              if (
-                command === 'select'
-              ) {
-                if (
-                  uninstallChoiceRef.current ===
-                  'uninstall'
-                ) {
-                  confirmUninstallGame()
-                } else {
-                  closeUninstallConfirmation()
-                }
-
-                return
-              }
-
-              if (
-                command === 'back'
-              ) {
-                closeUninstallConfirmation()
-              }
-
-              return
-            }
-
-            if (command === 'menu') {
-              setSelectedGame(null)
-              setSettingsTab('account')
-              navigateTo('settings')
-              return
-            }
-
-            /*
-             * GAME DETAILS
-             */
-            if (
-              selectedGameRef.current
-            ) {
-              if (
-                command === 'up' ||
-                command === 'down' ||
-                command === 'left' ||
-                command === 'right'
-              ) {
-                const focused = document.activeElement
-                if (
-                  focused instanceof Element &&
-                  focused.closest('.hub-sidebar, .hub-topbar')
-                ) {
-                  moveSpatialFocus(command)
-                } else {
-                  moveDetailsFocus(command)
-                }
-
-                return
-              }
-
-              if (
-                command === 'select'
-              ) {
-                const focused =
-                  document.activeElement
-
-                if (
-                  focused instanceof
-                    HTMLButtonElement
-                ) {
-                  focused.click()
-                }
-
-                return
-              }
-
-              if (
-                command === 'back'
-              ) {
-                setSelectedGame(null)
-              }
-
-              return
-            }
-
-            if (
-              command === 'up' ||
-              command === 'down' ||
-              command === 'left' ||
-              command === 'right'
-            ) {
-              moveSpatialFocus(command)
-              return
-            }
-
-            if (command === 'select') {
-              const focused = document.activeElement
-              if (focused instanceof HTMLElement && focused.matches('[data-controller-focus]')) {
-                focused.click()
-              } else {
-                moveSpatialFocus('down')
-              }
-              return
-            }
-
-            if (command === 'back') {
-              navigateTo(activeViewRef.current === 'library' ? 'home' : 'library')
-            }
-          }
-        )
-
-    return unsubscribe
   }, [])
 
   /*
@@ -2088,6 +1011,8 @@ function App() {
   async function openGame(
     gameId: number
   ) {
+    const id = ++requestId.current
+    const origin = (document.activeElement as HTMLElement | null)?.dataset.origin
     try {
       setLoadingDetails(true)
 
@@ -2097,108 +1022,60 @@ function App() {
             gameId
           )
 
+      if (id !== requestId.current) return
       if (game) {
+        returnControl.current = origin ? `[data-origin="${CSS.escape(origin)}"]` : null
+        setIssue(null)
         setSelectedGame(game)
       }
     } catch (error) {
+      if (id !== requestId.current) return
+      setHubIssue({ message: 'Couldn’t open this game. Refresh the library in Services and try again.', services: true })
       console.error(
         'Failed to load game details:',
         error
       )
     } finally {
-      setLoadingDetails(false)
+      if (id === requestId.current) setLoadingDetails(false)
     }
   }
 
   /*
    * Install game.
    */
-  async function handleInstall(
-    gameId: number,
-    sourceStore?: string
-  ) {
+  async function handleInstall(gameId: number, sourceId?: number) {
+    if (startingInstalls.includes(gameId)) return
+    setLibraryMessage(null)
+    setHubIssue(null)
+    setStartingInstalls(ids => [...ids, gameId])
+    setIssue(null)
     try {
-      const storeName = sourceStore === 'epic'
-        ? 'Legendary'
-        : sourceStore === 'steam'
-          ? 'Steam'
-          : preferredStoreName(selectedGameRef.current)
-      setInstallingGameId(
-        gameId
-      )
-      setActionState('installing')
-      setSteamActionMessage(
-        storeName === 'Legendary'
-          ? 'Legendary is installing this game...'
-          : `${storeName} is handling this installation...`
-      )
-      setDownloadedBytes(0)
-      setTotalBytes(0)
-
-      const result =
-        await window.launcher
-          .installGame(
-            gameId
-          )
-
-      if (!result.success) {
-        console.error(
-          'Install request failed:',
-          result.error
-        )
-
-        setInstallingGameId(
-          null
-        )
-        setActionState('idle')
-        setSteamActionMessage(
-          result.error ?? 'Install request failed.'
-        )
-        setDownloadTasks(await window.launcher.getDownloadTasks())
-
-        return
-      }
-
-      setDownloadTasks(await window.launcher.getDownloadTasks())
-
-      console.log(
-        'Steam install requested:',
-        result
-      )
+      const result = await window.launcher.installGame(gameId, sourceId)
+      if (!result.success) throw new Error(result.error || 'Install request failed.')
     } catch (error) {
-      console.error(
-        'Failed to request installation:',
-        error
-      )
-
-      setInstallingGameId(
-        null
-      )
-      setActionState('idle')
-      setSteamActionMessage(
-        error instanceof Error
-          ? error.message
-          : 'Install request failed.'
-      )
+      const failure = recoveryFor(error, 'install')
+      if (selectedGameRef.current?.id === gameId) {
+        setIssue({ gameId, ...failure })
+        setRestorePlayFor(gameId)
+      } else if (activeViewRef.current === 'downloads') {
+        setHubIssue(failure)
+      }
+    } finally {
+      await refreshDownloads.current()
+      setStartingInstalls(ids => ids.filter(id => id !== gameId))
     }
   }
 
   function openInstallConfirmation() {
     setInstallChoice('cancel')
     setShowInstallConfirm(true)
-
-    requestAnimationFrame(() => {
-      installConfirmCancelRef.current?.focus()
-    })
   }
 
   function closeInstallConfirmation() {
     setShowInstallConfirm(false)
     setInstallChoice('cancel')
 
-    requestAnimationFrame(() => {
-      playButtonRef.current?.focus()
-    })
+    pendingFocus.current = '.details-actions .play-button'
   }
 
   async function confirmInstallGame() {
@@ -2217,155 +1094,42 @@ function App() {
   function openUninstallConfirmation() {
     setUninstallChoice('cancel')
     setShowUninstallConfirm(true)
-
-    requestAnimationFrame(() => {
-      uninstallConfirmCancelRef.current?.focus()
-    })
   }
 
   function closeUninstallConfirmation() {
     setShowUninstallConfirm(false)
     setUninstallChoice('cancel')
 
-    requestAnimationFrame(() => {
-      uninstallButtonRef.current?.focus()
-    })
+    pendingFocus.current = '.details-actions .uninstall-button'
   }
 
   async function confirmUninstallGame() {
-    const game =
-      selectedGameRef.current
-
-    if (!game) {
-      return
-    }
-
+    const game = selectedGameRef.current
+    const source = game?.sources.find(item => item.install_state === 'installed')
     setShowUninstallConfirm(false)
-
+    if (!game || !source || uninstallingGameId !== null) return
+    setIssue(null)
+    setUninstallingGameId(game.id)
+    setActionState('uninstalling')
     try {
-      const storeName = preferredStoreName(game)
-      setUninstallingGameId(
-        game.id
-      )
-      setActionState('uninstalling')
-      setSteamActionMessage(
-        storeName === 'Legendary'
-          ? 'Legendary is uninstalling this game...'
-          : `${storeName} is handling this uninstall...`
-      )
-
-      const result =
-        await window.launcher
-          .uninstallGame(
-            game.id
-          )
-
-      if (!result.success) {
-        console.error(
-          'Uninstall request failed:',
-          result.error
-        )
-
-        setUninstallingGameId(
-          null
-        )
-        setActionState('idle')
-        setSteamActionMessage(
-          result.error ?? 'Uninstall request failed.'
-        )
-
-        return
-      }
-
-      /*
-      * Keep the launcher visible so the
-      * user can monitor the state while
-      * Steam completes the uninstall.
-      */
-      const checkForRemoval =
-        async () => {
-          try {
-            await window.launcher
-              .syncSteam()
-
-            const updatedGame =
-              await window.launcher
-                .getGameDetails(
-                  game.id
-                )
-
-            if (!updatedGame) {
-              return
-            }
-
-            const stillInstalled =
-              updatedGame.sources.some(
-                (source) =>
-                  source.install_state ===
-                  'installed'
-              )
-
-            if (stillInstalled) {
-              return
-            }
-
-            setSelectedGame(
-              updatedGame
-            )
-
-            const updatedGames =
-              await window.launcher
-                .getGames()
-
-            setGames(
-              updatedGames
-            )
-
-            setInstallProgress(0)
-            setDownloadedBytes(0)
-            setTotalBytes(0)
-
-            setUninstallingGameId(
-              null
-            )
-            setActionState('idle')
-            setSteamActionMessage(null)
-
-            await window.launcher.showWindow()
-
-            window.clearInterval(
-              interval
-            )
-          } catch (error) {
-            console.error(
-              'Failed to check uninstall:',
-              error
-            )
-          }
-        }
-
-      const interval =
-        window.setInterval(
-          checkForRemoval,
-          1500
-        )
-
-      checkForRemoval()
+      const result = await window.launcher.uninstallGame(game.id, source.source_id)
+      if (!result.success) throw new Error(result.error)
+      await waitForRemoval(() => window.launcher.checkRemoval(game.id, source.source_id))
+      const [details, library] = await Promise.all([
+        window.launcher.getGameDetails(game.id),
+        window.launcher.getGames(),
+      ])
+      setSelectedGame(current => current?.id === game.id ? details : current)
+      setGames(library)
     } catch (error) {
-      console.error(
-        'Failed to request uninstall:',
-        error
-      )
-
-      setUninstallingGameId(
-        null
-      )
-      setActionState('idle')
-      setSteamActionMessage(
-        error instanceof Error
-          ? error.message
-          : 'Uninstall request failed.'
-      )
+      const failure = recoveryFor(error, 'uninstall')
+      if (selectedGameRef.current?.id === game.id) {
+        setIssue({ gameId: game.id, ...failure, services: true })
+        setRestorePlayFor(game.id)
+      } else setHubIssue(failure)
+    } finally {
+      setUninstallingGameId(null)
+      setActionState(current => current === 'uninstalling' ? 'idle' : current)
     }
   }
 
@@ -2375,50 +1139,25 @@ function App() {
   async function handlePlay(
     gameId: number
   ) {
+    if (launchInFlight.current || runtimeStatus !== 'stopped') return
+    launchInFlight.current = true
+    pendingSession.current = null
+    setIssue(null)
+    setRuntimeStatus('launching')
+    setActionState('launching')
     try {
-      setSteamActionMessage(null)
-      setRuntimeStatus(
-        'launching'
-      )
-      setActionState('launching')
-
-      const result =
-        await window.launcher
-          .launchGame(
-            gameId
-          )
-
-      if (!result.success) {
-        console.error(
-          'Launch failed:',
-          result.error
-        )
-
-        setRuntimeStatus(
-          'stopped'
-        )
-        setActionState('idle')
-        setSteamActionMessage(
-          result.error ?? 'The game could not be launched.'
-        )
-      } else {
-        setActionState('idle')
-      }
+      const result = await window.launcher.launchGame(gameId)
+      if (!result.success) throw new Error(result.error || 'The game could not be launched.')
+      pendingSession.current = result.sessionId ?? null
     } catch (error) {
-      console.error(
-        'Failed to launch game:',
-        error
-      )
-
-      setRuntimeStatus(
-        'stopped'
-      )
-      setActionState('idle')
-      setSteamActionMessage(
-        error instanceof Error
-          ? error.message
-          : 'The game could not be launched.'
-      )
+      if (selectedGameRef.current?.id === gameId) {
+        setRuntimeStatus('stopped')
+        setRestorePlayFor(gameId)
+        setIssue({ gameId, ...recoveryFor(error, 'launch') })
+      }
+    } finally {
+      launchInFlight.current = false
+      setActionState((current) => current === 'launching' ? 'idle' : current)
     }
   }
 
@@ -2427,18 +1166,10 @@ function App() {
    */
   async function refreshLibrary() {
     try {
-      const updatedGames =
-        await window.launcher
-          .getGames()
-
-      setGames(
-        updatedGames
-      )
-    } catch (error) {
-      console.error(
-        'Failed to refresh library:',
-        error
-      )
+      setGames(await window.launcher.getGames())
+      setLibraryUnavailable(false)
+    } catch {
+      setLibraryUnavailable(true)
     }
   }
 
@@ -2456,9 +1187,7 @@ function App() {
           )
 
       if (updatedGame) {
-        setSelectedGame(
-          updatedGame
-        )
+        setSelectedGame(current => current?.id === gameId ? updatedGame : current)
       }
     } catch (error) {
       console.error(
@@ -2479,80 +1208,24 @@ function App() {
       return
     }
 
+    const id = ++artworkRequest.current
+    setArtworkLoading(true)
+    setArtworkPickerOpen(true)
     try {
-      setArtworkLoading(true)
-
-      artworkPickerOpenRef.current =
-        true
-
-      setArtworkPickerOpen(true)
-
-      artworkIndexRef.current = 0
-      setArtworkIndex(0)
-
-      const result:
-        ArtworkResult =
-        await window.launcher
-          .getArtworkOptions(
-            game.id
-          )
-
-      const artwork =
-        result.artwork ?? []
-
-      artworkOptionsRef.current =
-        artwork
-
-      setArtworkOptions(
-        artwork
-      )
-    } catch (error) {
-      console.error(
-        'Failed to load artwork:',
-        error
-      )
-
-      artworkOptionsRef.current =
-        []
-
-      setArtworkOptions([])
+      const result: ArtworkResult = await window.launcher.getArtworkOptions(game.id)
+      if (id === artworkRequest.current) setArtworkOptions(result.artwork ?? [])
+    } catch {
+      if (id === artworkRequest.current) setArtworkOptions([])
     } finally {
-      setArtworkLoading(false)
+      if (id === artworkRequest.current) setArtworkLoading(false)
     }
   }
 
-  /*
-   * Close artwork picker and return
-   * focus to Change Artwork.
-   */
   function closeArtworkPicker() {
-    artworkPickerOpenRef.current =
-      false
-
-    artworkOptionsRef.current =
-      []
-
-    artworkIndexRef.current = 0
-
+    artworkRequest.current++
     setArtworkPickerOpen(false)
     setArtworkOptions([])
-    setArtworkIndex(0)
-
-    const hasInstalledAction =
-      selectedGameRef.current?.sources.some(
-        (source) =>
-          source.install_state ===
-          'installed'
-      ) &&
-      runtimeStatus === 'stopped'
-
-    detailsActionIndex.current =
-      hasInstalledAction ? 2 : 1
-
-    requestAnimationFrame(() => {
-      artworkButtonRef.current
-        ?.focus()
-    })
+    pendingFocus.current = '.change-artwork-button'
   }
 
   /*
@@ -2582,7 +1255,7 @@ function App() {
         refreshLibrary(),
       ])
 
-      closeArtworkPicker()
+      if (selectedGameRef.current?.id === game.id) closeArtworkPicker()
     } catch (error) {
       console.error(
         'Failed to select artwork:',
@@ -2615,7 +1288,7 @@ function App() {
         refreshLibrary(),
       ])
 
-      closeArtworkPicker()
+      if (selectedGameRef.current?.id === game.id) closeArtworkPicker()
     } catch (error) {
       console.error(
         'Failed to restore default artwork:',
@@ -2660,11 +1333,6 @@ function App() {
       return right.id - left.id
     })
 
-  useEffect(() => {
-    gamesRef.current = filteredGames
-    gameCardRefs.current.length = filteredGames.length
-  }, [filteredGames])
-
   const navigationItems = [
     { id: 'home' as const, label: 'Home', icon: House },
     { id: 'library' as const, label: 'Library', icon: Library },
@@ -2697,12 +1365,11 @@ function App() {
         </button>
 
         <nav className="hub-nav" aria-label="Main navigation">
-          {navigationItems.map((item, index) => {
+          {navigationItems.map((item) => {
             const Icon = item.icon
             return (
               <button
                 key={item.id}
-                ref={(element) => { sidebarRefs.current[index] = element }}
                 className={activeView === item.id ? 'hub-nav-item active' : 'hub-nav-item'}
                 data-controller-focus
                 aria-current={activeView === item.id ? 'page' : undefined}
@@ -2710,7 +1377,7 @@ function App() {
               >
                 <Icon size={18} />
                 <span>{item.label}</span>
-                {item.id === 'downloads' && installingGameId !== null && (
+                {item.id === 'downloads' && activeDownloads.length > 0 && (
                   <span className="nav-live-dot" />
                 )}
               </button>
@@ -2743,7 +1410,7 @@ function App() {
         <div className="hub-sidebar-spacer" />
         <div className="sidebar-controller-hint">
           <Gamepad2 size={16} />
-          <span>Controller ready</span>
+          <span role="status">{controllerLabel}</span>
         </div>
       </aside>
     )
@@ -2753,156 +1420,127 @@ function App() {
     const viewTitle = navigationItems.find((item) => item.id === activeView)?.label ?? 'Library'
 
     return (
-      <header className="hub-topbar">
-        <div className="topbar-heading">
-          <span className="topbar-kicker">FinalForm</span>
-          <h1>{viewTitle}</h1>
-        </div>
-        <label className="global-search">
-          <Search size={17} />
-          <input
-            ref={searchInputRef}
-            value={librarySearch}
-            onChange={(event) => {
-              setLibrarySearch(event.target.value)
-              setActiveView('library')
-            }}
-            placeholder="Search your games"
-            aria-label="Search your games"
-          />
-          <kbd>/</kbd>
-        </label>
-        <div className="topbar-actions">
-          <button
-            className="icon-button"
-            data-controller-focus
-            title="Notifications"
-            aria-label="Notifications"
-            onClick={() => setLibraryMessage('You are all caught up.')}
-          ><Bell size={18} /></button>
-          <button
-            className="icon-button controller-status-button"
-            data-controller-focus
-            title="Controller settings"
-            aria-label="Controller settings"
-            onClick={() => {
-              setSettingsTab('controller')
-              navigateTo('settings')
-            }}
-          ><Gamepad2 size={18} /><span className="topbar-presence" /></button>
-          <button
-            className="profile-button"
-            data-controller-focus
-            onClick={() => navigateTo('account')}
-          >
-            <span className="profile-avatar"><UserRound size={17} /></span>
-            <span>{profileName || 'Player'}</span>
-            <ChevronDown size={14} />
-          </button>
-        </div>
-      </header>
+      <>
+        {keyboard && <ControllerKeyboard field={keyboard}
+          initial={keyboard === 'search' ? librarySearch : profileName} onClose={closeKeyboard} />}
+        <header className="hub-topbar">
+          <div className="topbar-heading">
+            <span className="topbar-kicker">FinalForm</span>
+            <h1>{viewTitle}</h1>
+          </div>
+          <label className="global-search">
+            <Search size={17} />
+            <input
+              data-entry="search"
+              maxLength={128}
+              value={librarySearch}
+              onChange={(event) => {
+                setLibrarySearch(event.target.value)
+                if (selectedGame || activeView !== 'library') {
+                  navigateTo('library')
+                  pendingFocus.current = '[data-entry="search"]'
+                }
+              }}
+              placeholder="Search your games"
+              aria-label="Search your games"
+            />
+            <kbd>{controllerReady ? 'Select' : '/'}</kbd>
+          </label>
+          <div className="topbar-actions">
+            <button
+              className="icon-button"
+              data-controller-focus
+              title="Notifications"
+              aria-label="Notifications"
+              onClick={() => setLibraryMessage('You are all caught up.')}
+            ><Bell size={18} /></button>
+            <button
+              className="icon-button controller-status-button"
+              data-controller-focus
+              title={controllerLabel}
+              data-connected={controllerReady}
+              aria-label={`Controller settings, ${controllerLabel}`}
+              onClick={() => {
+                setSettingsTab('controller')
+                navigateTo('settings')
+              }}
+            ><Gamepad2 size={18} /><span className="topbar-presence" /></button>
+            <button
+              className="profile-button"
+              data-controller-focus
+              onClick={() => navigateTo('account')}
+            >
+              <span className="profile-avatar"><UserRound size={17} /></span>
+              <span>{profileName || 'Player'}</span>
+              <ChevronDown size={14} />
+            </button>
+          </div>
+        </header>
+      </>
     )
   }
 
-  async function syncEpicLibrary() {
-    setSyncingEpic(true)
-    setLibraryMessage(null)
-
+  async function refreshProviders() {
     try {
-      const result = await window.launcher.syncEpic()
-      setProviderSyncStatuses(
-        await window.launcher.getProviderSyncStatus()
-      )
-      if (!result.success) {
-        setLibraryMessage(result.error ?? 'Epic library sync failed.')
-        return
-      }
-
-      setGames(await window.launcher.getGames())
-      setLibraryMessage(`Epic library refreshed: ${result.found} games.`)
-    } catch (error) {
-      setProviderSyncStatuses(
-        await window.launcher.getProviderSyncStatus()
-      )
-      setLibraryMessage(error instanceof Error ? error.message : 'Epic library sync failed.')
-    } finally {
-      setSyncingEpic(false)
+      setProviderSyncStatuses(await window.launcher.getProviderSyncStatus())
+    } catch {
+      // Keep the last known connection state. The background watcher retries.
     }
   }
 
-  async function syncEaLibrary() {
-    setSyncingEa(true)
+  async function syncLibrary(store: StoreId) {
+    const busy = { steam: setSyncingSteam, ea: setSyncingEa, gog: setSyncingGog, epic: setSyncingEpic }[store]
+    const api = window.launcher
+    const sync = { steam: api.syncSteam, ea: api.syncEa, gog: api.syncGog, epic: api.syncEpic }[store]
+    busy(true)
+    setHubIssue(null)
     setLibraryMessage(null)
-
     try {
-      const result = await window.launcher.syncEa()
-      setProviderSyncStatuses(await window.launcher.getProviderSyncStatus())
-      if (!result.success) {
-        setLibraryMessage(result.error ?? 'EA library sync failed.')
-        return
-      }
-
-      setGames(await window.launcher.getGames())
-      setLibraryMessage(`EA library refreshed: ${result.found} installed games found.`)
+      const result = await sync()
+      if (!result.success) throw new Error(result.error)
+      setGames(await api.getGames())
+      setLibraryUnavailable(false)
+      setLibraryMessage(`${storeLabel(store)} library refreshed.`)
     } catch (error) {
-      setLibraryMessage(error instanceof Error ? error.message : 'EA library sync failed.')
+      setHubIssue(recoveryFor(error, 'sync'))
     } finally {
-      setSyncingEa(false)
+      busy(false)
+      void refreshProviders()
     }
   }
 
   async function runEaAction(action: () => Promise<{ success: boolean; error?: string }>) {
     setEaBusy(true)
     setLibraryMessage(null)
+    setHubIssue(null)
 
     try {
       const result = await action()
-      if (!result.success) setLibraryMessage(result.error ?? 'EA action failed.')
+      if (!result.success) setHubIssue(recoveryFor(result.error, 'sync'))
     } catch (error) {
-      setLibraryMessage(error instanceof Error ? error.message : 'EA action failed.')
+      setHubIssue(recoveryFor(error, 'sync'))
     } finally {
-      setProviderSyncStatuses(await window.launcher.getProviderSyncStatus())
+      void refreshProviders()
       setEaBusy(false)
-    }
-  }
-
-  async function syncGogLibrary() {
-    setSyncingGog(true)
-    setLibraryMessage(null)
-
-    try {
-      const result = await window.launcher.syncGog()
-      setProviderSyncStatuses(await window.launcher.getProviderSyncStatus())
-      if (!result.success) {
-        setLibraryMessage(result.error ?? 'GOG library sync failed.')
-        return
-      }
-
-      setGames(await window.launcher.getGames())
-      setLibraryMessage(`GOG library refreshed: ${result.found} games.`)
-    } catch (error) {
-      setLibraryMessage(error instanceof Error ? error.message : 'GOG library sync failed.')
-    } finally {
-      setSyncingGog(false)
     }
   }
 
   async function connectGogAccount() {
     setGogBusy(true)
     setLibraryMessage(null)
+    setHubIssue(null)
 
     try {
       const result = await window.launcher.connectGog()
       if (!result.success) {
-        setLibraryMessage(result.error ?? 'GOG sign-in failed.')
+        setHubIssue(recoveryFor(result.error, 'sync'))
         return
       }
-      setProviderSyncStatuses(await window.launcher.getProviderSyncStatus())
-      await syncGogLibrary()
+      await syncLibrary('gog')
     } catch (error) {
-      setLibraryMessage(error instanceof Error ? error.message : 'GOG sign-in failed.')
+      setHubIssue(recoveryFor(error, 'sync'))
     } finally {
-      setProviderSyncStatuses(await window.launcher.getProviderSyncStatus())
+      void refreshProviders()
       setGogBusy(false)
     }
   }
@@ -2911,60 +1549,30 @@ function App() {
     setGogBusy(true)
     try {
       await window.launcher.disconnectGog()
-      setProviderSyncStatuses(await window.launcher.getProviderSyncStatus())
+      void refreshProviders()
+    } catch (error) {
+      setHubIssue(recoveryFor(error, 'sync'))
     } finally {
       setGogBusy(false)
     }
   }
 
-  async function syncSteamLibrary() {
-    setSyncingSteam(true)
+  async function updateTask(task: DownloadTask, action: 'cancel' | 'dismiss') {
+    setHubIssue(null)
     setLibraryMessage(null)
-
     try {
-      const result = await window.launcher.syncSteam()
-      setProviderSyncStatuses(
-        await window.launcher.getProviderSyncStatus()
-      )
-      if (!result.success) {
-        setLibraryMessage(result.error ?? 'Steam library sync failed.')
-        return
+      if (action === 'cancel') {
+        const result = await window.launcher.cancelGameInstall(task.game_id, task.source_id)
+        if (!result.success) throw new Error(result.error)
+        setLibraryMessage(`${task.title} cancelled.`)
+      } else if (!await window.launcher.dismissDownloadTask(task.game_id, task.source_id)) {
+        throw new Error('Task changed')
       }
-
-      setGames(await window.launcher.getGames())
-      setLibraryMessage('Steam library refreshed.')
     } catch (error) {
-      setProviderSyncStatuses(
-        await window.launcher.getProviderSyncStatus()
-      )
-      setLibraryMessage(error instanceof Error ? error.message : 'Steam library sync failed.')
+      setHubIssue(recoveryFor(error, 'download'))
     } finally {
-      setSyncingSteam(false)
+      await refreshDownloads.current()
     }
-  }
-
-  async function cancelDownload(task: DownloadTask) {
-    const result = await window.launcher.cancelGameInstall(task.game_id)
-    setLibraryMessage(result.success
-      ? `${task.title} cancelled.`
-      : result.error ?? 'Could not cancel this download.')
-    setDownloadTasks(await window.launcher.getDownloadTasks())
-
-    if (result.success && installingGameId === task.game_id) {
-      setInstallingGameId(null)
-      setActionState('idle')
-      setInstallProgress(0)
-    }
-  }
-
-  async function retryDownload(task: DownloadTask) {
-    await handleInstall(task.game_id, task.store)
-    setDownloadTasks(await window.launcher.getDownloadTasks())
-  }
-
-  async function dismissDownload(task: DownloadTask) {
-    await window.launcher.dismissDownloadTask(task.game_id)
-    setDownloadTasks(await window.launcher.getDownloadTasks())
   }
 
   /*
@@ -2978,16 +1586,16 @@ function App() {
           'installed'
       )
 
-    const isInstalling =
-      installingGameId ===
-      selectedGame.id
+    const gameTasks = activeDownloads.filter(task => task.game_id === selectedGame.id)
+    const isInstalling = !installedSource && (gameTasks.length > 0 || startingInstalls.includes(selectedGame.id))
+    const failedTask = downloadTasks.find(task => task.game_id === selectedGame.id && task.state === 'failed')
 
-    const isUninstalling =
-      uninstallingGameId ===
-      selectedGame.id
+    const recovery = issue?.gameId === selectedGame.id ? issue
+      : !installedSource && failedTask ? recoveryFor(failedTask.error, 'install') : null
+
+    const isUninstalling = uninstallingGameId === selectedGame.id
 
     const isActionBusy =
-      (actionState === 'installing' && isInstalling) ||
       (actionState === 'uninstalling' && isUninstalling) ||
       actionState === 'launching'
 
@@ -3069,15 +1677,13 @@ function App() {
               isInstalling ||
               isActionBusy
             }
-            onFocus={() => {
-              detailsActionIndex.current =
-                0
-            }}
             onClick={() => {
               if (installedSource) {
                 handlePlay(
                   selectedGame.id
                 )
+              } else if (failedTask) {
+                void handleInstall(selectedGame.id, failedTask.source_id)
               } else {
                 openInstallConfirmation()
               }
@@ -3086,7 +1692,7 @@ function App() {
             {isInstalling
               ? 'Installing...'
               : !installedSource
-                ? 'Install'
+                ? failedTask ? `Retry ${storeLabel(failedTask.store)} install` : 'Install'
                 : runtimeStatus ===
                     'launching'
                   ? 'Launching...'
@@ -3096,54 +1702,17 @@ function App() {
                     : 'Play'}
           </button>
 
-          {isInstalling && (
-            <div className="install-progress">
-              <div className="install-progress-header">
-                <span>
-                  {steamActionMessage ||
-                  'Downloading'}
-                </span>
-
-                <span>
-                  {Math.round(
-                    installProgress
-                  )}%
-                </span>
-              </div>
-
-              <div className="install-progress-meta">
-                <span>
-                  {formatBytes(
-                    downloadedBytes
-                  )} / {formatBytes(totalBytes)}
-                </span>
-              </div>
-
-              <div className="install-progress-track">
-                <div
-                  className="install-progress-fill"
-                  style={{
-                    width:
-                      `${installProgress}%`,
-                  }}
-                />
-              </div>
-            </div>
-          )}
+          {gameTasks.map(task => <InstallProgress key={task.source_id} task={task} />)}
+          {isInstalling && downloadWarning && <p role="status">Checking download status again…</p>}
 
           {installedSource &&
             runtimeStatus === 'stopped' && (
               <button
-                ref={uninstallButtonRef}
                 className="uninstall-button"
                 disabled={
-                  isUninstalling ||
+                  uninstallingGameId !== null ||
                   isActionBusy
                 }
-                onFocus={() => {
-                  detailsActionIndex.current =
-                    1
-                }}
                 onClick={
                   openUninstallConfirmation
                 }
@@ -3155,12 +1724,7 @@ function App() {
             )}
 
           <button
-            ref={artworkButtonRef}
             className="change-artwork-button"
-            onFocus={() => {
-              detailsActionIndex.current =
-                2
-            }}
             onClick={
               openArtworkPicker
             }
@@ -3169,13 +1733,15 @@ function App() {
           </button>
         </div>
 
-        {steamActionMessage &&
-          !isInstalling &&
-          !isUninstalling && (
-            <p className="action-message" role="alert">
-              {steamActionMessage}
-            </p>
-          )}
+        {isUninstalling && <p role="status">{installedSource?.store === 'ea'
+          ? 'Finish uninstalling in the EA app.' : 'Checking for removal…'}</p>}
+        {recovery && !isInstalling && !isUninstalling && (
+          <div className="recovery-card" role="alert">
+            <TriangleAlert size={18} /><span>{recovery.message}</span>
+            {recovery.services && <button className="download-action" onClick={openServices}>Services</button>}
+            {failedTask && <button className="download-action" onClick={() => navigateTo('downloads')}>Downloads</button>}
+          </div>
+        )}
 
         {selectedGame.compatibility?.verdict === 'blocked' && (
           <div className="compat-notice" role="note">
@@ -3206,7 +1772,7 @@ function App() {
                   <span>
                     {source.install_state === 'installed'
                       ? 'Installed'
-                      : isInstalling
+                      : gameTasks.some(task => task.source_id === source.source_id)
                         ? 'Installing…'
                         : 'Not installed'}
                   </span>
@@ -3219,8 +1785,8 @@ function App() {
             <div className={installedSource ? 'install-status ready' : 'install-status'}>
               {installedSource ? <CircleCheck size={22} /> : <ArrowDownToLine size={22} />}
               <div>
-                <strong>{installedSource ? 'Installed' : 'Not installed'}</strong>
-                <span>{installedSource ? 'Ready to play' : 'Install to start playing'}</span>
+                <strong>{installedSource ? 'Installed' : isInstalling ? 'Installing' : 'Not installed'}</strong>
+                <span>{installedSource ? 'Ready to play' : isInstalling ? gameTasks[0]?.phase ?? 'Preparing' : 'Install to start playing'}</span>
               </div>
             </div>
 
@@ -3269,7 +1835,6 @@ function App() {
 
               <div className="artwork-footer">
                 <button
-                  ref={installConfirmCancelRef}
                   className={
                     installChoice === 'cancel'
                       ? 'secondary-button selected'
@@ -3286,7 +1851,6 @@ function App() {
                 </button>
 
                 <button
-                  ref={installConfirmInstallRef}
                   className={
                     installChoice === 'install'
                       ? 'play-button selected'
@@ -3328,7 +1892,6 @@ function App() {
 
               <div className="artwork-footer">
                 <button
-                  ref={uninstallConfirmCancelRef}
                   className={
                     uninstallChoice === 'cancel'
                       ? 'secondary-button selected'
@@ -3345,7 +1908,6 @@ function App() {
                 </button>
 
                 <button
-                  ref={uninstallConfirmUninstallRef}
                   className={
                     uninstallChoice === 'uninstall'
                       ? 'play-button selected'
@@ -3385,7 +1947,7 @@ function App() {
                 </div>
 
                 <button
-                  className="artwork-close"
+                  className="artwork-close" aria-label="Close artwork"
                   onClick={
                     closeArtworkPicker
                   }
@@ -3415,29 +1977,7 @@ function App() {
                         key={
                           artwork.id
                         }
-                        ref={(
-                          element
-                        ) => {
-                          artworkOptionRefs
-                            .current[
-                              index
-                            ] =
-                            element
-                        }}
-                        className={
-                          index ===
-                          artworkIndex
-                            ? 'artwork-card selected'
-                            : 'artwork-card'
-                        }
-                        onFocus={() => {
-                          artworkIndexRef.current =
-                            index
-
-                          setArtworkIndex(
-                            index
-                          )
-                        }}
+                        className="artwork-card"
                         onClick={() =>
                           chooseArtwork(
                             artwork.url
@@ -3470,11 +2010,11 @@ function App() {
 
                 <div className="artwork-controls">
                   <span>
-                    A Select
+                    Select
                   </span>
 
                   <span>
-                    B Cancel
+                    Back to cancel
                   </span>
                 </div>
               </div>
@@ -3487,15 +2027,13 @@ function App() {
     )
   }
 
-  function renderGameCard(game: Game, compact = false, gridIndex: number | null = null) {
+  function renderGameCard(game: Game, compact = false, section = 'grid') {
     return (
       <button
         key={game.id}
         className={compact ? 'hub-game-card compact' : 'hub-game-card'}
-        ref={gridIndex === null ? undefined : (element) => { gameCardRefs.current[gridIndex] = element }}
+        data-origin={`${section}-${game.id}`}
         data-controller-focus
-        onFocus={gridIndex === null ? undefined : () => { lastFocusedGameIndex.current = gridIndex }}
-        onKeyDown={gridIndex === null ? undefined : (event) => handleGameKeyDown(event, gridIndex)}
         onClick={() => openGame(game.id)}
         aria-label={`Open ${game.title}`}
       >
@@ -3573,7 +2111,7 @@ function App() {
           </div>
           <p>{game.description || 'Ready when you are.'}</p>
           <div className="featured-actions">
-            <button className="primary-action" data-controller-focus onClick={() => openGame(game.id)}>
+            <button className="primary-action" data-origin="hero-action" data-controller-focus onClick={() => openGame(game.id)}>
               {game.installed ? <Play size={17} fill="currentColor" /> : <ArrowDownToLine size={17} />}
               {game.installed ? 'Play' : 'View game'}
             </button>
@@ -3585,7 +2123,7 @@ function App() {
           </div>
         </div>
         <button
-          className="featured-open"
+          className="featured-open" data-origin="hero-open"
           data-controller-focus
           onClick={() => openGame(game.id)}
           aria-label={`View ${game.title}`}
@@ -3604,7 +2142,7 @@ function App() {
         </div>
         {items.length > 0 ? (
           <div className="game-rail">
-            {items.map((game) => renderGameCard(game, true))}
+            {items.map((game) => renderGameCard(game, true, title))}
           </div>
         ) : (
           <div className="empty-strip">Games from your connected libraries will appear here.</div>
@@ -3663,7 +2201,7 @@ function App() {
         {loadingDetails && <p className="loading-inline">Loading game details…</p>}
         {filteredGames.length > 0 ? (
           <div className="hub-game-grid">
-            {filteredGames.map((game, index) => renderGameCard(game, false, index))}
+            {filteredGames.map(game => renderGameCard(game))}
           </div>
         ) : (
           <div className="empty-state">
@@ -3694,7 +2232,7 @@ function App() {
           ? 'Not connected'
           : 'Setup required'
     const syncDescription = status?.error
-      ? `${status.lastSuccessAt ? `Last successful: ${formatSyncTime(status.lastSuccessAt)} · ` : ''}${status.error}`
+      ? `${status.lastSuccessAt ? `Last successful: ${formatSyncTime(status.lastSuccessAt)} · ` : ''}${recoveryFor(status.error, 'sync').message}`
       :
       (status?.lastSuccessAt
         ? formatSyncTime(status.lastSuccessAt)
@@ -3723,7 +2261,7 @@ function App() {
           className="service-action"
           data-controller-focus
           disabled={isSyncing || (isGog && !connected)}
-          onClick={isGog ? syncGogLibrary : isEa ? syncEaLibrary : isEpic ? syncEpicLibrary : syncSteamLibrary}
+          onClick={() => syncLibrary(store)}
         >
           {isSyncing ? <RefreshCw className="spinning" size={15} /> : <RefreshCw size={15} />}
           {isSyncing ? 'Syncing' : needsAttention ? 'Retry sync' : 'Sync library'}
@@ -4006,7 +2544,7 @@ function App() {
                 <span className="large-avatar"><UserRound size={27} /></span>
                 <div><h3>{profileName || 'Player'}</h3><p>Local FinalForm profile</p></div>
               </div>
-              <label className="form-field"><span>Display name</span><input value={profileName} maxLength={32} onChange={(event) => setProfileName(event.target.value)} /></label>
+              <label className="form-field"><span>Display name</span><input data-entry="profile" value={profileName} maxLength={32} onChange={(event) => setProfileName(event.target.value)} /></label>
               <div className="account-numbers"><div><strong>{games.length}</strong><span>Games</span></div><div><strong>{installedGames.length}</strong><span>Installed</span></div><div><strong>{steamGames.length + epicGames.length + eaGames.length + gogGames.length}</strong><span>Store entries</span></div></div>
               <div className="account-link-section">
                 <div className="account-link-heading">
@@ -4085,7 +2623,18 @@ function App() {
           )}
           {settingsTab === 'controller' && (
             <div className="settings-panel">
-              <div className="setting-row"><span className="setting-icon"><Gamepad2 size={18} /></span><div><strong>Controller navigation</strong><p>D-pad moves focus, Select activates, Back returns.</p></div><span className="enabled-pill"><CircleCheck size={14} /> Enabled</span></div>
+              <div className="setting-row">
+                <span className="setting-icon"><Gamepad2 size={18} /></span>
+                <div><strong>Controller navigation</strong>
+                  <p>{controllerReady ? 'D-pad moves · Select opens or types · Back returns · Secondary cycles controls · Menu opens Settings.'
+                    : controllerStatus === 'denied' ? 'Check joystick permissions for your Linux user. Retrying automatically.'
+                    : controllerStatus === 'unsupported' ? 'No matching button layout. Connect a supported DualSense controller.'
+                    : 'Connect a controller to resume navigation. FinalForm checks automatically.'}</p>
+                </div>
+                <span className={controllerReady ? 'enabled-pill' : 'setting-value'}>
+                  {controllerReady && <CircleCheck size={14} />}{controllerLabel}
+                </span>
+              </div>
               <div className="setting-row"><span className="setting-icon"><Keyboard size={18} /></span><div><strong>Keyboard navigation</strong><p>Arrow keys move focus; Enter selects; Escape goes back.</p></div><span className="enabled-pill"><CircleCheck size={14} /> Enabled</span></div>
             </div>
           )}
@@ -4098,7 +2647,7 @@ function App() {
           {settingsTab === 'downloads' && (
             <div className="settings-panel">
               <div className="setting-row"><span className="setting-icon"><HardDrive size={18} /></span><div><strong>Install location</strong><p>Epic installs use Legendary’s configured game directory.</p></div><span className="setting-value">Provider managed</span></div>
-              <div className="setting-row"><span className="setting-icon"><ArrowDownToLine size={18} /></span><div><strong>Active downloads</strong><p>{installingGameId === null ? 'No active downloads.' : 'A game install is currently active.'}</p></div><button className="quiet-action" data-controller-focus onClick={() => navigateTo('downloads')}>View downloads <ChevronRight size={15} /></button></div>
+              <div className="setting-row"><span className="setting-icon"><ArrowDownToLine size={18} /></span><div><strong>Active downloads</strong><p>{activeDownloads.length ? `${activeDownloads.length} active` : 'No active downloads.'}</p></div><button className="quiet-action" data-controller-focus onClick={() => navigateTo('downloads')}>View downloads <ChevronRight size={15} /></button></div>
             </div>
           )}
           {settingsTab === 'game' && (
@@ -4159,17 +2708,7 @@ function App() {
 
   const hubClassName = compactMode ? 'hub-layout compact-mode' : 'hub-layout'
   return (
-    <div className={hubClassName} onKeyDown={(event) => {
-      if (event.defaultPrevented || selectedGameRef.current) return
-      const directionMap: Record<string, Direction | undefined> = {
-        ArrowUp: 'up', ArrowDown: 'down', ArrowLeft: 'left', ArrowRight: 'right',
-      }
-      const direction = directionMap[event.key]
-      if (direction && (event.target as HTMLElement).tagName !== 'INPUT') {
-        event.preventDefault()
-        moveSpatialFocus(direction)
-      }
-    }}>
+    <div className={hubClassName}>
       {renderSidebar()}
       <div className="hub-stage">
         {renderTopbar()}
@@ -4217,8 +2756,8 @@ function App() {
               <section className="downloads-summary">
                 <div>
                   <span className="eyebrow">Install manager</span>
-                  <h2>{downloadTasks.some((task) => task.state === 'installing' || task.state === 'downloading') ? 'Downloads in progress' : downloadTasks.length > 0 ? 'Tasks need attention' : 'All caught up'}</h2>
-                  <p>{downloadTasks.length > 0 ? `${downloadTasks.length} current or recent task${downloadTasks.length === 1 ? '' : 's'}` : 'New installs and their status will appear here.'}</p>
+                  <h2>{downloadWarning ? 'Refreshing downloads…' : activeDownloads.length ? 'Downloads in progress' : downloadTasks.some(task => task.state === 'failed' || task.state === 'cancelled') ? 'Tasks need attention' : 'All caught up'}</h2>
+                  <p>{downloadWarning ? 'Last known status shown. FinalForm will retry automatically.' : downloadTasks.length > 0 ? `${downloadTasks.length} current or recent task${downloadTasks.length === 1 ? '' : 's'}` : 'New installs and their status will appear here.'}</p>
                 </div>
                 <span className="download-summary-icon"><ArrowDownToLine size={23} /></span>
               </section>
@@ -4227,13 +2766,13 @@ function App() {
                 <section className="download-task-list" aria-label="Download tasks">
                   <div className="section-heading"><h2>Current and recent</h2><span>{downloadTasks.length} tasks</span></div>
                   {downloadTasks.map((task) => {
-                    const active = task.state === 'installing' || task.state === 'downloading'
+                    const active = isActiveDownload(task)
                     const failed = task.state === 'failed'
                     const cancelled = task.state === 'cancelled'
-                    const progress = Math.max(0, Math.min(100, task.progress ?? 0))
+                    const failure = failed ? recoveryFor(task.error, 'install') : null
 
                     return (
-                      <article className={`download-task ${failed ? 'failed' : ''} ${cancelled ? 'cancelled' : ''}`} key={`${task.game_id}-${task.store}`}>
+                      <article className={`download-task ${failed ? 'failed' : ''} ${cancelled ? 'cancelled' : ''}`} key={task.source_id}>
                         <div className="download-task-art">
                           {task.cover_image && <img src={task.cover_image} alt="" />}
                         </div>
@@ -4241,30 +2780,31 @@ function App() {
                           <div className="download-task-title-row">
                             <strong>{task.title}</strong>
                             <span className={`download-state ${failed ? 'failed' : cancelled ? 'cancelled' : active ? 'active' : 'complete'}`}>
-                              {failed ? 'Failed' : cancelled ? 'Cancelled' : active ? (task.state === 'downloading' ? 'Downloading' : 'Installing') : 'Installed'}
+                              {failed ? 'Failed' : cancelled ? 'Cancelled' : task.unavailable ? 'Rechecking' : active ? 'In progress' : 'Installed'}
                             </span>
                           </div>
-                          <span>{task.error || (task.store === 'epic' ? 'Epic Games · Legendary' : task.store === 'ea' ? 'EA app' : task.store === 'gog' ? 'GOG · gogdl' : 'Steam client')}</span>
-                          {active ? (
+                          {active ? <InstallProgress task={task} /> : (
                             <>
-                              <div className="download-progress"><i style={{ width: `${progress}%` }} /></div>
-                              <small>{Math.round(progress)}% · {formatBytes(task.downloadedBytes)} / {formatBytes(task.totalBytes)}</small>
+                              <span>{storeLabel(task.store)}</span>
+                              {failure && <small className="download-error-detail">{failure.message}</small>}
                             </>
-                          ) : task.error ? (
-                            <small className="download-error-detail">{task.error}</small>
-                          ) : null}
+                          )}
                         </div>
                         <div className="download-task-actions">
-                          {active && task.store === 'epic' && (
-                            <button className="download-action danger" data-controller-focus onClick={() => cancelDownload(task)}>Cancel</button>
+                          {active && (task.store === 'epic' || task.store === 'gog') && (
+                            <button className="download-action danger" data-controller-focus onClick={() => updateTask(task, 'cancel')}>Cancel</button>
                           )}
-                          {active && task.store === 'steam' && (
+                          {active && task.external && (
+                            <button className="download-action subtle" data-controller-focus onClick={() => updateTask(task, 'dismiss')}>Stop tracking</button>
+                          )}
+                          {active && task.store === 'steam' && !task.external && (
                             <span className="steam-cancel-note">Cancel in Steam</span>
                           )}
+                          {failure?.services && <button className="download-action" data-controller-focus onClick={openServices}>Services</button>}
                           {(failed || cancelled) && (
                             <>
-                              <button className="download-action" data-controller-focus onClick={() => retryDownload(task)}>Retry</button>
-                              <button className="download-action subtle" data-controller-focus onClick={() => dismissDownload(task)}>Dismiss</button>
+                              <button className="download-action" data-controller-focus disabled={startingInstalls.includes(task.game_id)} onClick={() => handleInstall(task.game_id, task.source_id)}>Retry</button>
+                              <button className="download-action subtle" data-controller-focus onClick={() => updateTask(task, 'dismiss')}>Dismiss</button>
                             </>
                           )}
                         </div>
@@ -4291,7 +2831,20 @@ function App() {
 
           {activeView === 'settings' && renderSettingsView()}
 
-          {libraryMessage && (
+          {libraryUnavailable && !hubIssue && (
+            <div className="hub-toast recovery-toast" role="alert">
+              <TriangleAlert size={16} />Couldn’t read the game library.
+              <button data-controller-focus onClick={refreshLibrary}>Retry</button>
+            </div>
+          )}
+          {hubIssue && (
+            <div className="hub-toast recovery-toast" role="alert">
+              <TriangleAlert size={16} />{hubIssue.message}
+              {hubIssue.services && !(activeView === 'settings' && settingsTab === 'services') && <button data-controller-focus onClick={openServices}>Services</button>}
+              <button data-controller-focus aria-label="Dismiss error" onClick={() => setHubIssue(null)}>×</button>
+            </div>
+          )}
+          {!hubIssue && !libraryUnavailable && libraryMessage && (
             <div className="hub-toast" role="status">
               <CircleCheck size={16} />{libraryMessage}
               <button data-controller-focus aria-label="Dismiss message" onClick={() => setLibraryMessage(null)}>×</button>

@@ -702,27 +702,34 @@ body.console-mode {
   font-weight: 600;
 }
 
-.install-progress-track {
-  width: 100%;
-  height: 8px;
-
-  overflow: hidden;
-
-  border-radius: 999px;
-
-  background:
-    rgba(255, 255, 255, 0.12);
+.download-task-main .install-progress {
+  max-width: none;
+  margin: 0;
 }
 
-.install-progress-fill {
-  height: 100%;
+.download-task-main .install-progress-header {
+  font-size: 12px;
+  margin-bottom: 3px;
+}
 
-  border-radius: inherit;
+.install-progress small {
+  display: block;
+  margin-top: 5px;
+  color: #a3b1c0;
+  font-variant-numeric: tabular-nums;
+}
 
-  background: white;
+.download-progress i.indeterminate {
+  width: 34%;
+  animation: install-wait 1.6s ease-in-out infinite alternate;
+}
 
-  transition:
-    width 0.35s ease;
+@keyframes install-wait {
+  to { transform: translateX(194%); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .download-progress i.indeterminate { animation: none; }
 }
 
 .action-message {
@@ -1104,6 +1111,11 @@ button {
   border-color: var(--hub-line);
   background: rgba(255,255,255,.06);
   color: white;
+}
+
+.controller-status-button[data-connected="false"] .topbar-presence {
+  background: #98a5b4;
+  box-shadow: none;
 }
 
 .controller-status-button .topbar-presence {
@@ -1790,12 +1802,10 @@ button {
 }
 
 .download-task-main .download-error-detail {
-  display: -webkit-box;
-  overflow: hidden;
+  display: block;
   color: #e69b94;
-  line-clamp: 2;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
+  line-height: 1.4;
+  font-size: 12px;
 }
 
 .download-task-actions {
@@ -3272,3 +3282,110 @@ button {
   align-items: center;
   gap: 10px;
 }
+
+.recovery-card,
+.hub-toast.recovery-toast {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  border: 1px solid #835c37;
+  border-radius: 10px;
+  padding: 13px 16px;
+  background: #2c231c;
+  color: #ffdfb7;
+  font-size: 14px;
+  line-height: 1.45;
+}
+
+.recovery-card {
+  flex-wrap: wrap;
+  margin: 12px 0;
+}
+
+.recovery-card span { flex: 1 1 220px; }
+.recovery-card > svg, .hub-toast.recovery-toast > svg { color: #ffbb65; }
+.recovery-toast button { width: auto; min-width: 32px; font-size: 14px; }
+.recovery-card button:focus-visible,
+.recovery-toast button:focus-visible,
+.download-task-actions button:focus-visible {
+  outline: 3px solid #83caff;
+  outline-offset: 3px;
+}
+
+/* Programmatic focus should remain visible after the last mouse click. */
+.using-controller :is(button, input):focus,
+.pad-panel button:focus-visible {
+  outline: 3px solid #90d6ff;
+  outline-offset: 2px;
+  box-shadow: 0 0 0 5px #092f52;
+}
+
+.hub-layout :is(button, input) { scroll-margin: 8px; }
+.hub-sidebar { overflow-y: auto; scrollbar-width: thin; }
+.hub-sidebar > * { flex-shrink: 0; }
+
+.pad-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 200;
+  display: grid;
+  place-items: center;
+  padding: 3vh 3vw;
+  background: rgb(3 8 15 / 85%);
+  backdrop-filter: blur(12px);
+}
+
+.pad-panel {
+  width: min(840px, 94vw);
+  max-height: 94vh;
+  overflow: auto;
+  padding: clamp(16px, 3vw, 36px);
+  background: linear-gradient(135deg, #172b40, #0d1521 70%);
+  border: 1px solid #354861;
+  border-radius: 22px;
+  box-shadow: 0 24px 90px #02060acc;
+}
+
+.pad-heading, .pad-entry {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.pad-heading h2 { margin: 0; font-size: clamp(18px, 2vw, 26px); }
+.pad-panel button {
+  min-width: 0;
+  height: clamp(36px, 7vh, 60px);
+  border: 1px solid #3d516a;
+  border-radius: 9px;
+  background: #203349;
+  color: #f1f7ff;
+  font: inherit;
+  font-size: clamp(15px, 1.6vw, 22px);
+  cursor: pointer;
+}
+
+.pad-panel button:is(:hover, :focus) { background: #315981; }
+.pad-panel .pad-accept, .pad-panel button[aria-pressed=true] { background: #1366ac; }
+.pad-heading button { padding: 0 16px; height: 36px; font-size: 15px; }
+.pad-entry {
+  margin: 20px 0;
+  padding: 14px 18px;
+  background: #070f1a;
+  border-radius: 10px;
+  color: #a9bed4;
+  font-size: 13px;
+}
+.pad-entry output {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-size: clamp(16px, 2vw, 26px);
+  color: white;
+  min-width: 0;
+}
+.pad-entry output::after { content: ''; border-left: 2px solid #6fc8ff; margin-left: 2px; }
+.pad-entry span { white-space: nowrap; }
+.pad-keys { display: grid; grid-template-columns: repeat(10, minmax(0, 1fr)); gap: clamp(5px, .9vw, 12px); }
+.pad-keys button:nth-last-child(-n+5) { grid-column: span 2; font-size: clamp(12px, 1.4vw, 18px); }
+.pad-panel p { margin: 22px 0 0; color: #a8bed2; text-align: center; font-size: 15px; }

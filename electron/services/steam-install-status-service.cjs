@@ -178,6 +178,8 @@ function getSteamInstallStatus(
     return {
     state,
 
+    launchTarget: `steam://rungameid/${manifest.appId}`,
+    installPath: manifest.installDir ? path.join(location.libraryPath, 'steamapps', 'common', manifest.installDir) : null,
     appId:
         manifest.appId,
 

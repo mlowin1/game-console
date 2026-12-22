@@ -6,6 +6,7 @@ function getRunningProcesses() {
       'ps',
       ['-eo', 'pid,args'],
       {
+        timeout: 5000,
         maxBuffer: 1024 * 1024 * 10,
       },
       (error, stdout) => {

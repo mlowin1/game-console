@@ -3,7 +3,6 @@ const {
   isSteamGameRunning,
 } = require('./game-process-service.cjs')
 
-const activeMonitors = new Map()
 
 function createSession(gameId, sourceId) {
   const db = getDatabase()
@@ -25,9 +24,9 @@ function updateSessionStatus(sessionId, status) {
 
   db.prepare(`
     UPDATE game_sessions
-    SET status = ?
+    SET status = ?, ended_at = CASE WHEN ? = 'failed' THEN CURRENT_TIMESTAMP END
     WHERE id = ?
-  `).run(status, sessionId)
+  `).run(status, status, sessionId)
 }
 
 function endSession(sessionId) {
@@ -52,90 +51,56 @@ function closeStaleSessions() {
 }
 
 function monitorSteamSession({
-  sessionId,
   appId,
   pollInterval = 2000,
   launchTimeout = 30000,
+  check = isSteamGameRunning,
   onStarted,
   onExited,
   onFailed,
 }) {
-  if (activeMonitors.has(sessionId)) {
-    return
+  let started = false
+  let finished = false
+  let misses = 0
+  let errors = 0
+  let timer
+
+  function finish(callback) {
+    finished = true
+    clearTimeout(deadline)
+    clearTimeout(timer)
+    callback()
   }
 
-  let hasStarted = false
-  const startedMonitoringAt = Date.now()
+  const deadline = setTimeout(() => finish(onFailed), launchTimeout)
 
-  const timer = setInterval(async () => {
+  async function poll() {
+    let running
     try {
-      const running =
-        await isSteamGameRunning(appId)
-
-      if (!hasStarted && running) {
-        hasStarted = true
-
-        updateSessionStatus(
-          sessionId,
-          'running'
-        )
-
-        console.log(
-          `Steam AppID ${appId} is running`
-        )
-
-        if (onStarted) {
-          onStarted()
-        }
-
-        return
-      }
-
-      if (hasStarted && !running) {
-        endSession(sessionId)
-        clearInterval(timer)
-        activeMonitors.delete(sessionId)
-
-        console.log(
-          `Steam AppID ${appId} exited`
-        )
-
-        if (onExited) {
-          onExited()
-        }
-
-        return
-      }
-
-      if (
-        !hasStarted &&
-        Date.now() - startedMonitoringAt >= launchTimeout
-      ) {
-        updateSessionStatus(
-          sessionId,
-          'failed'
-        )
-
-        clearInterval(timer)
-        activeMonitors.delete(sessionId)
-
-        console.error(
-          `Steam AppID ${appId} did not start within ${launchTimeout}ms`
-        )
-
-        if (onFailed) {
-          onFailed()
-        }
-      }
+      running = await check(appId)
     } catch (error) {
-      console.error(
-        `Failed to monitor Steam AppID ${appId}:`,
-        error
-      )
+      if (finished) return
+      console.warn('Steam process check failed:', error.message)
+      if (started && ++errors >= 3) return finish(onFailed)
+      timer = setTimeout(poll, pollInterval)
+      return
     }
-  }, pollInterval)
+    if (finished) return
+    errors = 0
+    if (running) {
+      misses = 0
+      if (!started) {
+        started = true
+        clearTimeout(deadline)
+        onStarted()
+      }
+    } else if (started && ++misses >= 2) {
+      return finish(onExited)
+    }
+    timer = setTimeout(poll, pollInterval)
+  }
 
-  activeMonitors.set(sessionId, timer)
+  timer = setTimeout(poll, pollInterval)
 }
 
 function getGameRuntimeStatus(gameId) {
@@ -166,6 +131,7 @@ function getGameRuntimeStatus(gameId) {
   ) {
     return {
       status: 'stopped',
+      failed: session.status === 'failed',
       sessionId: session.id,
     }
   }

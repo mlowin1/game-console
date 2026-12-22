@@ -8,10 +8,11 @@ const {
   createSession,
   updateSessionStatus,
   endSession,
+  getGameRuntimeStatus,
   monitorSteamSession,
 } = require('./services/game-session-service.cjs')
 
-function launchGame(gameId, lifecycle = {}) {
+async function launchGame(gameId, lifecycle = {}) {
   const db = getDatabase()
 
   const source = db.prepare(`
@@ -42,170 +43,61 @@ function launchGame(gameId, lifecycle = {}) {
     }
   }
 
-  console.log(
-    `Launching ${source.title} using ${source.launch_method}`
-  )
+  if (getGameRuntimeStatus(gameId).status !== 'stopped') {
+    return { success: false, error: 'This game is already starting or running.' }
+  }
+
+  const method = source.launch_method
+  const providers = {
+    native: (events) => launchNative(source.launch_target, events),
+    epic: (events) => launchEpic(source.store_game_id, events, source.install_path),
+    ea: (events) => launchEa(source.launch_target, events),
+    gog: (events) => launchGog(source.store_game_id, events),
+    steam: async (events) => {
+      const result = await launchSteam(source.launch_target)
+      if (result.success) {
+        monitorSteamSession({ appId: source.store_game_id, ...events })
+      }
+      return result
+    },
+  }
+
+  if (!Object.hasOwn(providers, method)) {
+    return { success: false, error: 'Unsupported launch method: ' + method }
+  }
+
+  // Reserve the session before yielding to any asynchronous provider.
+  const sessionId = createSession(gameId, source.source_id)
+  let state = 'launching'
+  const events = {
+    onStarted() {
+      if (state !== 'launching') return
+      updateSessionStatus(sessionId, 'running')
+      state = 'running'
+      lifecycle.onStarted?.()
+    },
+    onExited() {
+      if (state !== 'running') return
+      endSession(sessionId)
+      state = 'exited'
+      lifecycle.onExited?.()
+    },
+    onFailed() {
+      if (state === 'failed' || state === 'exited') return
+      updateSessionStatus(sessionId, 'failed')
+      state = 'failed'
+      lifecycle.onFailed?.()
+    },
+  }
 
   try {
-    switch (source.launch_method) {
-      case 'native':
-        return launchNative(source.launch_target)
-
-      case 'steam': {
-        const sessionId = createSession(
-          gameId,
-          source.source_id
-        )
-
-        return launchSteam(source.launch_target).then((result) => {
-          if (!result.success) {
-            const db = getDatabase()
-
-            db.prepare(`
-              UPDATE game_sessions
-              SET
-                status = 'failed',
-                ended_at = CURRENT_TIMESTAMP
-              WHERE id = ?
-            `).run(sessionId)
-
-            lifecycle.onFailed?.()
-            return result
-          }
-
-          monitorSteamSession({
-            sessionId,
-            appId: source.store_game_id,
-            onStarted: lifecycle.onStarted,
-            onExited: lifecycle.onExited,
-            onFailed: lifecycle.onFailed,
-          })
-
-          return {
-            ...result,
-            sessionId,
-          }
-        })
-      }
-
-      case 'epic': {
-        const sessionId = createSession(
-          gameId,
-          source.source_id
-        )
-
-        return launchEpic(source.store_game_id, {
-          onStarted: () => {
-            updateSessionStatus(sessionId, 'running')
-            lifecycle.onStarted?.()
-          },
-          onExited: () => {
-            endSession(sessionId)
-            lifecycle.onExited?.()
-          },
-          onFailed: () => {
-            updateSessionStatus(sessionId, 'failed')
-            lifecycle.onFailed?.()
-          },
-        }).then((result) => {
-          if (!result.success) {
-            updateSessionStatus(sessionId, 'failed')
-          }
-
-          return {
-            ...result,
-            sessionId,
-          }
-        }, source.install_path)
-      }
-
-      case 'ea': {
-        const sessionId = createSession(
-          gameId,
-          source.source_id
-        )
-
-        return launchEa(source.launch_target, {
-          onStarted: () => {
-            updateSessionStatus(sessionId, 'running')
-            lifecycle.onStarted?.()
-          },
-          onExited: () => {
-            endSession(sessionId)
-            lifecycle.onExited?.()
-          },
-          onFailed: () => {
-            updateSessionStatus(sessionId, 'failed')
-            lifecycle.onFailed?.()
-          },
-        }).then((result) => {
-          if (!result.success) {
-            updateSessionStatus(sessionId, 'failed')
-          }
-
-          return {
-            ...result,
-            sessionId,
-          }
-        })
-      }
-
-      case 'gog': {
-        const sessionId = createSession(
-          gameId,
-          source.source_id
-        )
-
-        return launchGog(source.store_game_id, {
-          onStarted: () => {
-            updateSessionStatus(sessionId, 'running')
-            lifecycle.onStarted?.()
-          },
-          onExited: () => {
-            endSession(sessionId)
-            lifecycle.onExited?.()
-          },
-          onFailed: () => {
-            updateSessionStatus(sessionId, 'failed')
-            lifecycle.onFailed?.()
-          },
-        }).then((result) => {
-          if (!result.success) {
-            updateSessionStatus(sessionId, 'failed')
-          }
-
-          return {
-            ...result,
-            sessionId,
-          }
-        })
-      }
-
-      case 'proton':
-        return {
-          success: false,
-          error: 'Proton launching is not implemented yet',
-        }
-
-      default:
-        return {
-          success: false,
-          error: `Unsupported launch method: ${source.launch_method}`,
-        }
-    }
+    const result = await providers[method](events)
+    if (!result.success) events.onFailed()
+    return { ...result, sessionId }
   } catch (error) {
-    console.error(`Failed to launch ${source.title}:`, error)
-
-    return {
-      success: false,
-      error:
-        error instanceof Error
-          ? error.message
-          : 'Unknown launch error',
-    }
+    events.onFailed()
+    return { success: false, sessionId, error: error.message || 'Game launch failed.' }
   }
 }
 
-module.exports = {
-  launchGame,
-}
+module.exports = { launchGame }

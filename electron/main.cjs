@@ -2,6 +2,17 @@ require('dotenv').config()
 
 const { app, BrowserWindow, ipcMain, safeStorage, shell } = require('electron')
 const path = require('path')
+const deployment = process.env.FINALFORM_RELEASE
+if (deployment) {
+  const profile = path.join(app.getPath('appData'), 'FinalForm-Test')
+  require('node:fs').mkdirSync(profile, { recursive: true })
+  app.setPath('userData', profile)
+  ipcMain.once('console:ready', (event) => {
+    if (event.sender !== mainWindow?.webContents) return
+    require('node:fs').writeFileSync(path.join(__dirname, '..', '.ready'), deployment)
+    console.info(JSON.stringify({ event: 'launcher.ready', release: deployment, version: app.getVersion() }))
+  })
+}
 const { initializeDatabase } = require('./database/db.cjs')
 const { seedDatabase } = require('./database/seed.cjs')
 const {
@@ -110,6 +121,7 @@ const {
 const {
   installGame,
   uninstallGame,
+  checkRemoval,
   getGameInstallStatus,
   getDownloadTasks,
   cancelGameInstall,
@@ -120,6 +132,14 @@ const {
 
 let mainWindow = null
 let discordBridge = null
+let controller = null
+let inputGeneration = 0
+
+function resetControllerInput() {
+  inputGeneration++
+  controller?.resetInput()
+}
+const activeGames = new Set()
 
 function refreshCompatibilityInBackground() {
   refreshCompatibility()
@@ -216,6 +236,8 @@ function createWindow() {
    * appearing in the console UI.
    */
   mainWindow.setMenuBarVisibility(false)
+  mainWindow.on('blur', resetControllerInput)
+  mainWindow.on('focus', resetControllerInput)
 
   mainWindow.once('ready-to-show', () => {
     if (!mainWindow || mainWindow.isDestroyed()) return
@@ -227,9 +249,11 @@ function createWindow() {
     mainWindow.maximize()
   } 
  
-  mainWindow.loadURL(
-    'http://localhost:5173'
-  )
+  if (deployment) {
+    mainWindow.loadFile(path.join(__dirname, '..', 'dist', 'index.html'))
+  } else {
+    mainWindow.loadURL('http://localhost:5173')
+  }
 
   mainWindow.on('enter-full-screen', () => {
     console.log('ENTERED FULLSCREEN')
@@ -323,38 +347,31 @@ app.whenReady().then(async () => {
       onMenu: restoreLauncherWindow,
     })
 
-    startController({
-      onCommand: async (command) => {
+    controller = startController({
+      onCommand(command) {
+        if (activeGames.size) return
         if (command === 'back' && closeActiveKiosk()) {
           restoreLauncherWindow()
           return
         }
-
-        if (await discordBridge.handleCommand(command)) return
-
-        if (
-          mainWindow &&
-          !mainWindow.isDestroyed()
-        ) {
-          mainWindow.webContents.send(
-            'controller:command',
-            command
-          )
+        if (mainWindow && !mainWindow.isDestroyed() && mainWindow.isVisible() && mainWindow.isFocused()) {
+          mainWindow.webContents.send('controller:command', command)
+          return
+        }
+        const generation = inputGeneration
+        void discordBridge.handleCommand(command, () => generation === inputGeneration).catch(error => {
+          console.error('Discord controller input failed:', error)
+        })
+      },
+      onStatus(status) {
+        inputGeneration++
+        console.info(JSON.stringify({ event: 'controller.status', status }))
+        if (mainWindow && !mainWindow.isDestroyed()) {
+          mainWindow.webContents.send('controller:status', status)
         }
       },
-
-      onConnected: (devicePath) => {
-        console.log(
-          `Controller ready: ${devicePath}`
-        )
-      },
-
-      onDisconnected: () => {
-        console.log(
-          'Controller disconnected'
-        )
-      },
     })
+    ipcMain.handle('controller:get-status', () => controller.getStatus())
 
     ipcMain.handle('games:getAll', () => {
       return getGames()
@@ -441,6 +458,8 @@ app.whenReady().then(async () => {
 
       return launchGame(gameId, {
         onStarted: () => {
+          activeGames.add(gameId)
+          resetControllerInput()
           console.log('Game started — hiding launcher')
 
           if (
@@ -452,11 +471,17 @@ app.whenReady().then(async () => {
         },
 
         onExited: () => {
+          activeGames.delete(gameId)
+          if (activeGames.size) return
+          resetControllerInput()
           console.log('Game exited — restoring launcher')
           restoreLauncherWindow()
         },
 
         onFailed: () => {
+          activeGames.delete(gameId)
+          if (activeGames.size) return
+          resetControllerInput()
           console.log('Game launch failed — restoring launcher')
           restoreLauncherWindow()
         },
@@ -465,29 +490,30 @@ app.whenReady().then(async () => {
 
     ipcMain.handle(
       'games:install',
-      (_event, gameId) => {
-        if (!Number.isInteger(gameId)) {
+      (_event, gameId, sourceId) => {
+        if (!Number.isInteger(gameId) || (sourceId !== undefined && !Number.isInteger(sourceId))) {
           throw new Error(
             'Invalid game ID'
           )
         }
 
-        return installGame(gameId)
+        return installGame(gameId, sourceId)
       }
     )
 
-    ipcMain.handle(
-      'games:uninstall',
-      (_event, gameId) => {
-        if (!Number.isInteger(gameId)) {
-          throw new Error(
-            'Invalid game ID'
-          )
-        }
-
-        return uninstallGame(gameId)
+    ipcMain.handle('games:uninstall', (_event, gameId, sourceId) => {
+      if (!Number.isInteger(gameId) || (sourceId !== undefined && !Number.isInteger(sourceId))) {
+        throw new Error('Invalid game or source')
       }
-    )
+      return uninstallGame(gameId, sourceId)
+    })
+
+    ipcMain.handle('games:check-removal', (_event, gameId, sourceId) => {
+      if (!Number.isInteger(gameId) || !Number.isInteger(sourceId)) {
+        throw new Error('Invalid game or source')
+      }
+      return checkRemoval(gameId, sourceId)
+    })
 
     ipcMain.handle(
       'games:install-status',
@@ -508,20 +534,20 @@ app.whenReady().then(async () => {
       getDownloadTasks()
     )
 
-    ipcMain.handle('games:cancel-install', (_event, gameId) => {
-      if (!Number.isInteger(gameId)) {
+    ipcMain.handle('games:cancel-install', (_event, gameId, sourceId) => {
+      if (!Number.isInteger(gameId) || (sourceId !== undefined && !Number.isInteger(sourceId))) {
         throw new Error('Invalid game ID')
       }
 
-      return cancelGameInstall(gameId)
+      return cancelGameInstall(gameId, sourceId)
     })
 
-    ipcMain.handle('games:dismiss-download', (_event, gameId) => {
-      if (!Number.isInteger(gameId)) {
+    ipcMain.handle('games:dismiss-download', (_event, gameId, sourceId) => {
+      if (!Number.isInteger(gameId) || (sourceId !== undefined && !Number.isInteger(sourceId))) {
         throw new Error('Invalid game ID')
       }
 
-      return dismissDownloadTask(gameId)
+      return dismissDownloadTask(gameId, sourceId)
     })
 
     ipcMain.handle('steam:sync', async () => {
@@ -756,6 +782,8 @@ app.on('window-all-closed', () => {
 })
 
 app.on('before-quit', () => {
+  inputGeneration++
+  controller?.stop()
   discordBridge?.stop()
   closeAllKiosks()
 })

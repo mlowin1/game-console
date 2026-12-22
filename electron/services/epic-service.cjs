@@ -63,6 +63,7 @@ async function getEpicInstallStatus(appId) {
     }
   } catch (error) {
     return {
+      unavailable: true,
       state: 'unknown',
       appId: String(appId),
       progress: 0,
@@ -144,13 +145,15 @@ async function syncEpic() {
         db.prepare(`
           UPDATE installations
           SET
-            install_state = ?,
+            install_state = CASE WHEN ? THEN 'installed'
+              WHEN install_state IN ('installing', 'downloading', 'failed', 'cancelled') THEN install_state
+              ELSE 'not_installed' END,
             install_path = ?,
             launch_method = 'epic',
             launch_target = ?
           WHERE id = ?
         `).run(
-          installed ? 'installed' : 'not_installed',
+          installed ? 1 : 0,
           installed?.installPath ?? null,
           game.appId,
           existingInstallation.id

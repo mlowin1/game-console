@@ -1,7 +1,7 @@
 const { spawn } = require('child_process')
 const fs = require('fs')
 
-function launchNative(target) {
+function launchNative(target, lifecycle = {}) {
   if (!target) {
     throw new Error('Native launch target is missing')
   }
@@ -15,13 +15,21 @@ function launchNative(target) {
     stdio: 'ignore',
   })
 
-  child.unref()
-
-  return {
-    success: true,
-  }
+  return new Promise((resolve) => {
+    child.once('error', (error) => {
+      lifecycle.onFailed?.()
+      resolve({ success: false, error: error.message })
+    })
+    child.once('spawn', () => {
+      child.unref()
+      lifecycle.onStarted?.()
+      resolve({ success: true })
+    })
+    child.once('exit', (code) => {
+      if (code === 0) lifecycle.onExited?.()
+      else lifecycle.onFailed?.()
+    })
+  })
 }
 
-module.exports = {
-  launchNative,
-}
+module.exports = { launchNative }

@@ -20,12 +20,16 @@ function runSteamUri(uri) {
       }
     )
 
-    child.unref()
-
-    return {
-      success: true,
-      uri,
-    }
+    return new Promise(resolve => {
+      child.once('error', error => resolve({
+        success: false,
+        error: error.code === 'ENOENT' ? 'Steam is unavailable. Check the Steam client installation.' : error.message,
+      }))
+      child.once('spawn', () => {
+        child.unref()
+        resolve({ success: true, uri })
+      })
+    })
   } catch (error) {
     console.error(
       `Failed to open Steam URI ${uri}:`,
@@ -42,7 +46,7 @@ function runSteamUri(uri) {
   }
 }
 
-function installSteamGame(appId) {
+async function installSteamGame(appId) {
   if (!appId) {
     return {
       success: false,
@@ -58,13 +62,13 @@ function installSteamGame(appId) {
   )
 
   return {
-    ...runSteamUri(installTarget),
+    ...await runSteamUri(installTarget),
     appId,
     installTarget,
   }
 }
 
-function uninstallSteamGame(appId) {
+async function uninstallSteamGame(appId) {
   if (!appId) {
     return {
       success: false,
@@ -80,7 +84,7 @@ function uninstallSteamGame(appId) {
   )
 
   return {
-    ...runSteamUri(uninstallTarget),
+    ...await runSteamUri(uninstallTarget),
     appId,
     uninstallTarget,
   }

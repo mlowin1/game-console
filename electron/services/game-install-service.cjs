@@ -37,9 +37,7 @@ function updateInstallation(sourceId, state, error = null) {
   `).run(state, error, sourceId)
 }
 
-function getPreferredSource(
-  gameId
-) {
+function getPreferredSource(gameId, sourceId = null) {
   const db = getDatabase()
 
   return db.prepare(`
@@ -59,7 +57,7 @@ function getPreferredSource(
     LEFT JOIN installations i
       ON i.game_source_id = gs.id
     WHERE g.id = ?
-      AND gs.owned = 1
+      AND gs.owned = 1 AND (? IS NULL OR gs.id = ?)
     ORDER BY
       CASE
         WHEN i.install_state = 'installed'
@@ -72,12 +70,12 @@ function getPreferredSource(
         ELSE 1
       END
     LIMIT 1
-  `).get(gameId)
+  `).get(gameId, sourceId, sourceId)
 }
 
-function installGame(gameId) {
+async function installGame(gameId, sourceId) {
   const source =
-    getPreferredSource(gameId)
+    getPreferredSource(gameId, sourceId)
 
   if (!source) {
     return {
@@ -87,61 +85,43 @@ function installGame(gameId) {
     }
   }
 
+  if (['installing', 'downloading', 'installed'].includes(source.install_state)) {
+    return { success: false, error: 'This copy is already installed or in progress.' }
+  }
+
   console.log(
     `Installing ${source.title} from ${source.store}`
   )
 
+  const providers = {
+    steam: installSteamGame,
+    epic: installEpicGame,
+    ea: requestEaInstall,
+    gog: id => gogService.requestGogInstall(id, source.launch_target),
+  }
+  if (!Object.hasOwn(providers, source.store)) {
+    return { success: false, error: 'Unsupported storefront' }
+  }
+  checks.delete(source.source_id)
+  updateInstallation(source.source_id, 'installing')
   let result
-
-  switch (source.store) {
-    case 'steam':
-      result = installSteamGame(
-        source.store_game_id
-      )
-      break
-
-    case 'epic':
-      result = installEpicGame(
-        source.store_game_id
-      )
-      break
-
-    case 'ea':
-      return requestEaInstall(source.store_game_id).then((handoff) => ({
-        ...handoff,
-        store: 'ea',
-      }))
-
-    case 'gog':
-      result = gogService.requestGogInstall(
-        source.store_game_id,
-        source.launch_target
-      )
-      break
-
-    default:
-      result = {
-        success: false,
-        error:
-          `Installation from ${source.store} is not implemented`,
-      }
+  try {
+    result = await providers[source.store](source.store_game_id)
+  } catch (error) {
+    result = { success: false, error: error.message }
   }
-
-  updateInstallation(
-    source.source_id,
-    result.success ? 'installing' : 'failed',
-    result.success ? null : result.error
-  )
-
-  return {
-    ...result,
-    store: source.store,
+  if (!result.success) {
+    getDatabase().prepare(`
+      UPDATE installations SET install_state = 'failed', install_error = ?
+      WHERE game_source_id = ? AND install_state = 'installing'
+    `).run(result.error ?? 'Install failed.', source.source_id)
   }
+  return { ...result, store: source.store }
 }
 
-function uninstallGame(gameId) {
+function uninstallGame(gameId, sourceId) {
   const source =
-    getPreferredSource(gameId)
+    getPreferredSource(gameId, sourceId)
 
   if (!source) {
     return {
@@ -199,6 +179,24 @@ function uninstallGame(gameId) {
   }
 }
 
+// Only reconcile a removal requested for this copy. A missing status is
+// different from a positive report that the game is absent.
+async function checkRemoval(gameId, sourceId) {
+  const source = getPreferredSource(gameId, sourceId)
+  if (!source) return { error: 'Missing game source' }
+  if (source.install_state === 'not_installed') return { removed: true }
+  if (source.install_state !== 'installed') return { error: 'Installation changed.' }
+  const status = await readStatus(source)
+  if (status.unavailable) return { unavailable: true }
+  if (status.error) return { error: status.error }
+  if (status.state !== 'not_installed') return { removed: false }
+  const result = getDatabase().prepare(`
+    UPDATE installations SET install_state = 'not_installed', install_path = NULL, install_error = NULL
+    WHERE game_source_id = ? AND install_state = 'installed'
+  `).run(sourceId)
+  return { removed: Boolean(result.changes) }
+}
+
 async function getGameInstallStatus(
   gameId
 ) {
@@ -226,95 +224,111 @@ async function getGameInstallStatus(
     }
   }
 
-  switch (source.store) {
-    case 'steam': {
-      const status = getSteamInstallStatus(
-        source.store_game_id
-      )
-      const state =
-        status.state === 'not_installed' &&
-        source.install_state === 'installing'
-          ? 'installing'
-          : status.state
+  return readStatus(source)
+}
 
-      if (state === 'installed' || state === 'downloading') {
-        updateInstallation(source.source_id, state)
-      }
-
-      return {
-        store: 'steam',
-        ...status,
-        state,
-        error: source.install_error,
-      }
-    }
-
-    case 'epic': {
-      const status =
-        await getEpicInstallStatus(
-          source.store_game_id
-        )
-
-      if (status.state === 'unknown' && status.error) {
-        updateInstallation(source.source_id, 'failed', status.error)
-        return {
-          store: 'epic',
-          ...status,
-          state: 'failed',
-        }
-      }
-
-      if (status.state === 'installed' || status.state === 'installing') {
-        updateInstallation(source.source_id, status.state)
-      }
-
-      return {
-        store: 'epic',
-        ...status,
-      }
-    }
-
-    case 'gog': {
-      const status = gogService.getGogInstallStatus(source.store_game_id)
-
-      if (status.state === 'unknown' && status.error) {
-        updateInstallation(source.source_id, 'failed', status.error)
-        return { store: 'gog', ...status, state: 'failed' }
-      }
-
-      if (status.state === 'installed' || status.state === 'installing') {
-        updateInstallation(source.source_id, status.state)
-      }
-
-      return { store: 'gog', ...status }
-    }
-
-    case 'ea': {
-      const status = getEaInstallStatus(source.store_game_id)
-
-      if (status.state === 'installed') {
-        updateInstallation(source.source_id, 'installed')
-      }
-
-      return {
-        store: 'ea',
-        ...status,
-      }
-    }
-
-    default:
-      return {
-        state:
-          source.install_state ??
-          'not_installed',
-
-        progress:
-          source.install_state ===
-          'installed'
-            ? 100
-            : 0,
-      }
+async function readStatus(source) {
+  const readers = {
+    steam: getSteamInstallStatus, epic: getEpicInstallStatus,
+    gog: gogService.getGogInstallStatus, ea: getEaInstallStatus,
   }
+  const status = Object.hasOwn(readers, source.store)
+    ? await readers[source.store](source.store_game_id)
+    : { state: 'unknown', error: 'Unsupported storefront' }
+  return { ...status, store: source.store }
+}
+
+function progressFor(status) {
+  const count = value => Number.isFinite(value) && value > 0 ? value : 0
+  const total = count(status.totalBytes)
+  const done = count(status.downloadedBytes)
+  const staging = count(status.totalStageBytes)
+  const staged = count(status.stagedBytes)
+  const percent = value => Math.min(100, Math.max(0, value))
+  if (status.state === 'installed') return { phase: 'Installed', progress: 100 }
+  if (status.store === 'ea') return { phase: 'Continue in the EA app', progress: null, external: true }
+  if (total && done < total) {
+    return { phase: 'Downloading', progress: 100 * done / total, downloadedBytes: done, totalBytes: total }
+  }
+  if (staging && staged < staging) {
+    return { phase: 'Staging files', progress: 100 * staged / staging, downloadedBytes: staged, totalBytes: staging }
+  }
+  if (total || staging || status.progress >= 100) {
+    return { phase: 'Finalizing', progress: null, downloadedBytes: 0, totalBytes: 0 }
+  }
+  if (status.store === 'steam' && status.state === 'not_installed') {
+    return { phase: 'Waiting for Steam', progress: null, external: true }
+  }
+  const progress = count(status.progress)
+  return { phase: progress || done ? 'Downloading' : 'Preparing', progress: progress ? percent(progress) : null,
+    downloadedBytes: done, totalBytes: 0 }
+}
+
+// Retry status reads only. Reissuing an install could start a second download.
+const checks = new Map()
+
+async function pollStatus(row) {
+  const key = row.source_id
+  let entry = checks.get(key)
+  if (!entry) {
+    entry = { failures: 0, next: 0 }
+    checks.set(key, entry)
+  }
+  if (Date.now() < entry.next) return null
+  if (!entry.pending) {
+    entry.pending = readStatus(row).catch(() => null)
+  }
+  let timer
+  const deadline = new Promise(resolve => {
+    timer = setTimeout(() => resolve('timeout'), 2500)
+  })
+  const status = await Promise.race([entry.pending, deadline])
+  clearTimeout(timer)
+  if (checks.get(key) !== entry) return null
+  if (status !== 'timeout') entry.pending = null
+  if (status && status !== 'timeout' && !status.unavailable) {
+    checks.delete(key)
+    return status
+  }
+  entry.failures++
+  entry.next = Date.now() + Math.min(30000, 2000 * 2 ** (entry.failures - 1))
+  return null
+}
+
+async function refreshTask(row) {
+  if (['failed', 'cancelled'].includes(row.saved_state)) {
+    return { ...row, state: row.saved_state, progress: null, error: row.install_error }
+  }
+  const status = await pollStatus(row)
+  if (!status) {
+    return { ...row, state: row.saved_state, progress: null, unavailable: true,
+      phase: 'Status unavailable · Retrying automatically' }
+  }
+  let state = status.state
+  let error = status.error
+  if (state === 'not_installed' && ['steam', 'ea'].includes(row.store)) {
+    state = 'installing'
+  } else if (state === 'not_installed' || state === 'unknown') {
+    state = 'failed'
+    error ||= 'Installation is no longer active. Retry to start again.'
+  }
+  const display = progressFor(status)
+  if (state === 'installing' || state === 'downloading') {
+    state = display.phase === 'Downloading' ? 'downloading' : 'installing'
+  }
+  // An async provider lookup must not undo cancellation or a concurrent sync.
+  if (state !== row.saved_state) {
+    const installed = state === 'installed'
+    const result = getDatabase().prepare(`
+      UPDATE installations SET install_state = ?, install_error = ?,
+        install_path = COALESCE(?, install_path), launch_target = COALESCE(?, launch_target)
+      WHERE game_source_id = ? AND install_state = ?
+    `).run(state, error ?? null, installed ? status.installPath ?? null : null,
+      installed && row.store !== 'gog' ? status.launchTarget ?? null : null,
+      row.source_id, row.saved_state)
+    if (!result.changes) return null
+  }
+  return { ...row, ...status, ...display, state, error }
 }
 
 async function getDownloadTasks() {
@@ -339,53 +353,31 @@ async function getDownloadTasks() {
       g.title
   `).all()
 
-  return Promise.all(rows.map(async (row) => {
-    if (row.saved_state === 'failed' || row.saved_state === 'cancelled') {
-      return {
-        ...row,
-        state: row.saved_state,
-        progress: 0,
-        downloadedBytes: 0,
-        totalBytes: 0,
-        error: row.install_error,
-      }
-    }
-
-    const status = await getGameInstallStatus(row.game_id)
-
-    if (
-      row.saved_state === 'installing' &&
-      status.state === 'not_installed'
-    ) {
-      const error =
-        'This install is no longer active. Retry it to start the download again.'
-      updateInstallation(row.source_id, 'failed', error)
-
-      return {
-        ...row,
-        ...status,
-        state: 'failed',
-        error,
-      }
-    }
-
-    return {
-      ...row,
-      ...status,
-      state:
-        status.state === 'unknown' && status.error
-          ? 'failed'
-          : status.state,
-      error: status.error ?? row.install_error,
+  const active = new Set(rows.filter(row => ['installing', 'downloading'].includes(row.saved_state))
+    .map(row => row.source_id))
+  for (const id of checks.keys()) {
+    if (!active.has(id)) checks.delete(id)
+  }
+  const tasks = await Promise.all(rows.map(async row => {
+    try {
+      return await refreshTask(row)
+    } catch (error) {
+      console.error('Install status unavailable:', row.store, error.message)
+      return { ...row, state: row.saved_state, phase: 'Checking status…', progress: null }
     }
   }))
+  return tasks.filter(Boolean)
 }
 
-function cancelGameInstall(gameId) {
-  const source = getPreferredSource(gameId)
+function cancelGameInstall(gameId, sourceId) {
+  const source = getPreferredSource(gameId, sourceId)
 
   if (!source) {
     return { success: false, error: 'No owned game source found' }
+  }
+
+  if (!['installing', 'downloading'].includes(source.install_state)) {
+    return { success: false, error: 'Download is no longer active.' }
   }
 
   if (source.store === 'steam') {
@@ -417,10 +409,12 @@ function cancelGameInstall(gameId) {
   return result
 }
 
-function dismissDownloadTask(gameId) {
-  const source = getPreferredSource(gameId)
+function dismissDownloadTask(gameId, sourceId) {
+  const source = getPreferredSource(gameId, sourceId)
 
-  if (!source || !['failed', 'cancelled'].includes(source.install_state)) {
+  const handoff = source?.install_state === 'installing' && (source.store === 'ea' ||
+    (source.store === 'steam' && getSteamInstallStatus(source.store_game_id).state === 'not_installed'))
+  if (!source || (!handoff && !['failed', 'cancelled'].includes(source.install_state))) {
     return false
   }
 
@@ -431,6 +425,7 @@ function dismissDownloadTask(gameId) {
 module.exports = {
   installGame,
   uninstallGame,
+  checkRemoval,
   getGameInstallStatus,
   getDownloadTasks,
   cancelGameInstall,

@@ -85,7 +85,7 @@ function upsertOwnedGame(db, game, installed) {
   const existing = db.prepare('SELECT id, install_state FROM installations WHERE game_source_id = ? LIMIT 1').get(source.id)
 
   if (existing) {
-    const keepState = !installed && !downloading && ['failed', 'cancelled'].includes(existing.install_state)
+    const keepState = !installed && !downloading && ['installing', 'downloading', 'failed', 'cancelled'].includes(existing.install_state)
     db.prepare(`
       UPDATE installations
       SET install_state = ?, install_path = ?, launch_method = 'gog', launch_target = ?

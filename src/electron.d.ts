@@ -1,6 +1,8 @@
 export {}
 
 declare global {
+  type ControllerStatus = 'searching' | 'connected' | 'disconnected' | 'unsupported' | 'denied'
+
   type ControllerCommand =
     | 'up'
     | 'down'
@@ -96,7 +98,11 @@ declare global {
     store: string
     store_game_id: string
     state: InstallState
-    progress: number
+    source_id: number
+    phase?: string
+    external?: boolean
+    unavailable?: boolean
+    progress: number | null
     downloadedBytes: number
     totalBytes: number
     error?: string | null
@@ -120,6 +126,7 @@ declare global {
   }
 
   interface LauncherActionResult {
+    sessionId?: number
     success: boolean
     error?: string
   }
@@ -233,16 +240,14 @@ declare global {
         Promise<unknown>
 
       installGame: (
-        gameId: number
+        gameId: number, sourceId?: number
       ) =>
         Promise<LauncherActionResult>
 
-      uninstallGame: (
-        gameId: number
-      ) => Promise<{
-        success: boolean
-        error?: string
-      }>
+      uninstallGame: (gameId: number, sourceId: number) =>
+        Promise<{ success: boolean; error?: string; handedOff?: boolean; message?: string }>
+      checkRemoval: (gameId: number, sourceId: number) =>
+        Promise<{ removed?: boolean; unavailable?: boolean; error?: string }>
 
       launchGame: (
         gameId: number
@@ -276,12 +281,12 @@ declare global {
 
       getDownloadTasks: () => Promise<DownloadTask[]>
 
-      cancelGameInstall: (gameId: number) => Promise<{
+      cancelGameInstall: (gameId: number, sourceId?: number) => Promise<{
         success: boolean
         error?: string
       }>
 
-      dismissDownloadTask: (gameId: number) => Promise<boolean>
+      dismissDownloadTask: (gameId: number, sourceId?: number) => Promise<boolean>
 
       syncSteam: () =>
         Promise<SteamSyncResult>
@@ -384,11 +389,14 @@ declare global {
             | 'running'
 
           sessionId: number | null
+          failed?: boolean
           startedAt?: string
         }>
 
       onLibraryChanged: (callback: () => void) => () => void
 
+      getControllerStatus: () => Promise<ControllerStatus>
+      onControllerStatus: (callback: (status: ControllerStatus) => void) => () => void
       onControllerCommand: (
         callback: (
           command: ControllerCommand

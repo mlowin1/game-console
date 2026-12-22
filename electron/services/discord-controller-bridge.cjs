@@ -68,9 +68,10 @@ function createDiscordControllerBridge({
   }
 
   return {
-    async handleCommand(command) {
+    async handleCommand(command, stillActive = () => true) {
       const key = COMMAND_KEYS[command]
       if ((!key && command !== 'menu') || isLauncherFocused() || !(await discordRunning())) return false
+      if (!stillActive() || isLauncherFocused()) return false
       if (command === 'menu') {
         onMenu()
         return true

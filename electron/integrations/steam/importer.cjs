@@ -29,7 +29,7 @@ function importSteamLibrary(steamRootPath) {
       FROM installations i
       JOIN game_sources gs
         ON gs.id = i.game_source_id
-      WHERE gs.store = 'steam'
+      WHERE gs.store = 'steam' AND i.install_state = 'installed'
     `).all()
 
     for (const installation of knownSteamInstallations) {
@@ -119,16 +119,19 @@ function importSteamLibrary(steamRootPath) {
         LIMIT 1
       `).get(source.source_id)
 
+      // A manifest can appear before the client has finished downloading.
+      const state = steamGame.stateFlags === 4 ? 'installed' : 'installing'
       if (existingInstallation) {
         db.prepare(`
           UPDATE installations
           SET
-            install_state = 'installed',
+            install_state = ?,
             install_path = ?,
             launch_method = 'steam',
             launch_target = ?
           WHERE id = ?
         `).run(
+          state,
           steamGame.installPath,
           steamGame.launchTarget,
           existingInstallation.id
@@ -142,9 +145,10 @@ function importSteamLibrary(steamRootPath) {
             launch_method,
             launch_target
           )
-          VALUES (?, 'installed', ?, 'steam', ?)
+          VALUES (?, ?, ?, 'steam', ?)
         `).run(
           source.source_id,
+          state,
           steamGame.installPath,
           steamGame.launchTarget
         )
