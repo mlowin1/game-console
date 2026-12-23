@@ -1,0 +1,148 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>FinalForm · Phase 2 VM test sheet</title>
+<style>
+*{box-sizing:border-box}body{font:16px/1.55 system-ui;background:#f2f5f7;color:#14283a;margin:0}main{max-width:900px;margin:auto;padding:28px 18px 80px}header{background:#10283d;color:white;padding:24px;border-radius:16px}h1{margin:5px 0 10px;line-height:1.2}h2{font-size:20px;margin:0 0 10px}h3{font-size:17px}small{color:#92dbcd;letter-spacing:.1em}section,details{background:white;padding:20px;margin:16px 0;border:1px solid #dce5eb;border-radius:13px}summary{cursor:pointer;font-weight:bold}a{color:#115693}pre{background:#132a40;color:#effafa;overflow:auto;padding:14px;border-radius:8px;white-space:pre-wrap;overflow-wrap:anywhere}input,button,select,textarea{font:inherit;padding:8px;border:1px solid #beccd6;border-radius:7px;max-width:100%}button{background:#086258;color:white;cursor:pointer}textarea,input{width:100%}textarea{resize:vertical;font-size:14px}article{display:grid;grid-template-columns:1fr 122px;gap:10px;border-top:1px solid #e1e8ed;padding:13px 0;align-items:start}article input{grid-column:1/-1;font-size:14px}select{width:100%;background:white}select.pass{background:#d5f6e6}select.fail{background:#ffdfdc}select.blocked{background:#fff1bf}nav{position:sticky;top:0;background:#f2f5f7;padding:10px 0;display:flex;gap:10px;flex-wrap:wrap;align-items:center;justify-content:space-between}progress{width:100%;accent-color:#086258}p{margin:10px 0}footer{font-size:14px} @media(max-width:540px){article{grid-template-columns:1fr}}@media print{nav{position:static}button{display:none}article{break-inside:avoid}body{background:white}}
+</style>
+<main>
+<header><small>FINALFORM / RELEASE CHECK</small><h1>Phase 2 · Linux VM</h1>feature/console-reliability · 50c6e4e · Launcher baseline · Linux desktop</header>
+<details open><summary>1. Prepare the test run</summary>
+<p>Start with the existing VM deployment. Sign in to the Linux desktop and connect the DualSense. Use the D-pad and controller for every check unless a test specifically calls for a keyboard. Repeat navigation and readability checks at 1280 × 720 and 1920 × 1080.</p>
+<p>From the project folder on your Mac, replace the sample address with your SSH alias or Linux user and host. Record the release ID from the status command.</p>
+<pre>export FINALFORM_HOST=user@vm-host
+npm run console:check
+npm run console:status</pre>
+<p>Use the <a href="https://github.com/mlowin1/game-console/blob/feature/console-reliability/DEPLOYMENT.md">deployment guide</a> for SSH setup. If a new deployment is needed, finish all games and transfers first, then run <code>npm run deploy:console</code>.</p>
+</details>
+<details><summary>2. Test safely and collect evidence</summary>
+<p>Back up saves and use small, disposable games. Store accounts, installs and history are shared. Leave the network connected during remote testing. For offline tests use the VM desktop. Cancel all power confirmations. Avoid disconnecting the SSH link, removing a drive in use or stopping a transfer by force.</p>
+<p>Record original volume, output, performance, download and storage settings. Restore them after testing. Mark missing prerequisites Blocked, such as an unavailable patch or second drive. Export separate results for each resolution before changing earlier answers.</p>
+<pre>npm run console:logs
+npm run console:diagnostics</pre>
+<p>Use Ctrl+C to exit the log view. Redact account names, credentials and network details before sharing.</p></details>
+<section><h2>3. Record your test run</h2>
+<label>Release ID, date, resolution, controller, store accounts available and test titles<textarea id="meta" rows="3" placeholder="Leave out passwords, tokens and private keys."></textarea></label>
+<p>Use Pass, Fail, Blocked or N/A. For failures include steps, expected and actual behavior, timestamp and a redacted log excerpt. Blocked cases still need testing. This page saves locally when allowed. Export before closing.</p></section>
+<nav><strong id="count"></strong><button id="save">Export results (.md)</button><progress id="progress"></progress></nav>
+<div id="cases"></div>
+<footer id="notice"></footer>
+</main>
+<script>
+const groups=[
+ [
+  "Boot and first-time setup",
+  "Start FinalForm. The logo, horizon and chime appear once with sound enabled. Select skips the animation.",
+  "Open Settings → System → Replay setup. Check that the controller status changes after unplugging and reconnecting USB.",
+  "Without a controller, use the keyboard option and arrow keys. Confirm Enter selects and Escape goes back.",
+  "Check the network step against the VM connection. Use Check again. On an offline VM, confirm setup can continue.",
+  "Change a name and portrait. Go forward and back. Confirm the draft remains intact.",
+  "Review all four store connections. Existing links survive setup and you can continue without adding another account.",
+  "Finish setup and restart the idle launcher. The startup animation leads to profile selection without repeating setup."
+ ],
+ [
+  "Players and accounts",
+  "Choose your existing player. Verify its name, favorites and compact library preference survived the upgrade.",
+  "Add a second local player. Edit its name and portrait, switch away and return. Both changes persist.",
+  "Favorite a title and change compact mode for one player. The other player retains their original choices.",
+  "Play as guest. Change a favorite, switch away and return as guest. Guest preferences reset.",
+  "Open Account through the avatar and Settings. Check linked store status against Connected services. Each store row opens its own controls.",
+  "Confirm that game installations and history remain shared. Switching players must not sign anyone out of a store."
+ ],
+ [
+  "Navigation, Home and Library",
+  "Use L1 and R1 across all seven tabs in both directions. The active underline wraps correctly and Account remains accessible.",
+  "Move across Jump back in. Artwork, title and installation status follow the focused tile. Scroll beyond the first screen.",
+  "Use Play for an installed game. Exit and return to FinalForm. Open Details and press Back to restore the original selection.",
+  "Open Library. Check the standard seven-column layout, compact layout and focus ring on the first and last rows.",
+  "Try Installed, Not installed, Favorites and each store filter. Verify counts, sorting, search and clearing an empty search.",
+  "Open Game Details. Check ownership, play history, installed state and Play or Install action. Expand and close a Steam screenshot when available.",
+  "Use Manage game to change artwork and restore the default. Cancel an uninstall and verify the game remains playable.",
+  "At both TV resolutions check long titles, focus outlines, scrolling and footer prompts for clipping."
+ ],
+ [
+  "Keyboard and text editing",
+  "Open Search using the controller. Focus starts at q. Move across a row boundary and check wraparound.",
+  "Enter letters, digits and symbols. Toggle ABC and Shift. Use Triangle for space and Square for delete.",
+  "Use L1 and R1 to move the caret within text. Insert and delete in the middle. The top navigation must stay put.",
+  "Try a long query. The cursor remains visible, the length counter stops at 128 and Clear empties the field.",
+  "Submit Search with Options. Select a result and return. Cancel a second edit with Circle and confirm the original query remains.",
+  "Edit a profile name. Check the 32-character limit, Save and Cancel. Check physical typing and Backspace while the keyboard is open."
+ ],
+ [
+  "Transitions and audio",
+  "Move between pages, game details and overlays quickly. Check smooth entry and immediate input without focus jumps.",
+  "Listen for distinct movement, selection, Back and typing sounds. Rapid movement should not produce delayed bursts.",
+  "Cycle Settings → Interface → Interface sounds through Low, Medium, High and Off. Off silences the interface and startup chime while game audio stays independent.",
+  "Enable Reduce motion. Check page changes and replay setup. Transitions stop and boot shortens. Confirm both preferences survive a launcher restart."
+ ],
+ [
+  "Quick settings",
+  "Press Options or F2 from Home, Library and Details. Back returns focus to the original control. Confirm dialogs keep focus when Options is pressed.",
+  "Adjust volume with Left and Right. Toggle mute and unmute. Restore the original level.",
+  "Select a different audio output when available. Confirm the active device changes and sound follows it. Restore the original output.",
+  "Compare network and controller battery readings with Linux. Check that the controller speaker and microphone are distinguished.",
+  "Change between supported performance modes, then restore the previous mode. All settings opens the settings page.",
+  "Open Sleep, Restart and Shut down separately. Cancel must be focused first. Cancel each and verify the VM stays running."
+ ],
+ [
+  "Store, Media and Social",
+  "Open Steam, Epic and GOG separately. Verify actual store content loads and Options returns to FinalForm each time.",
+  "Open EA. Confirm its installed client opens and Options returns. Reopen the same store and verify it takes focus.",
+  "Launch Jellyfin and an available streaming app. Verify the correct app opens and you can return.",
+  "Open Discord from Social. Check automatic mouse mode, cursor movement, scrolling, Create to toggle and Options to return.",
+  "In a harmless external text field, press Triangle to open the keyboard. Test Shift, L1 space, Square delete and Circle close. Use R1 only in a field where Enter is safe.",
+  "Return to Home and verify the external keyboard disappears and the controller navigates normally."
+ ],
+ [
+  "Downloads and automatic updates",
+  "Check again for patches. Compare installed games against Steam, Epic, GOG and EA. All available patches should share one list.",
+  "Start one small available Steam patch. Verify progress, completion and launch. Record Blocked if no update is available.",
+  "Test an available Epic patch and a GOG patch separately. Record the result for each in notes.",
+  "With a pending EA patch, verify the EA client handles the update and the list refreshes after completion.",
+  "Check automatic updates, the schedule and reduced parallelism. Confirm manual actions remain available and restore the original policy.",
+  "Queue two small installs. Move the second to the front, remove and re-add it. Verify order and no premature installation.",
+  "Start and pause the queue. The current transfer may finish. Verify the next waits, then resume.",
+  "Watch a live transfer. Check the title, artwork, percentage, speed and time remaining when reported. Confirm completion moves to Recent.",
+  "If a failed task exists, check the explanation, Retry and Dismiss. Confirm no duplicate install starts."
+ ],
+ [
+  "Storage and launch regression",
+  "Open Settings → Storage. Verify Home and FinalFormGames appear separately with plausible used and available space.",
+  "Check default install choices for Epic/GOG, Steam and EA. Cancel a change, then save one and verify the next test install location.",
+  "Move Knytt Classic between drives and launch it through GOG. Confirm the size and location refresh.",
+  "Move Absolute Drift and launch through Epic. Check the original location is released after success.",
+  "Move Moonlighter to the second drive and back. Allow Steam verification to finish. Confirm the correct size, location and launch in both directions.",
+  "Move Galaxy of Heroes and launch through EA. Verify EA recognizes ownership and the game remains installed.",
+  "Check restored defaults, an empty test queue and no stuck transfers. Restart FinalForm and confirm profile selection, library and preferences persist."
+ ]
+]
+const key='ff-vm-phase2-50c6e4e-v1', rows=[], el=id=>document.getElementById(id)
+let data={}
+try{data=JSON.parse(localStorage.getItem(key)||'{}')}catch{}
+el('meta').value=data.meta||''
+for(const [name,...tasks] of groups){
+ const section=document.createElement('section'), title=document.createElement('h2')
+ title.textContent=name;section.append(title);el('cases').append(section)
+ for(const task of tasks){
+ const id=rows.length+1, article=document.createElement('article')
+ const label=document.createElement('label'), select=document.createElement('select'), input=document.createElement('input')
+ label.textContent=id+'. '+task;label.htmlFor=select.id='test'+id
+ for(const choice of ['Untested','Pass','Fail','Blocked','N/A'])select.add(new Option(choice))
+ select.value=data[id]?.[0]||'Untested';input.value=data[id]?.[1]||'';input.placeholder='Notes or issue reference';input.setAttribute('aria-label','Notes for '+id)
+ article.append(label,select,input);section.append(article);rows.push({id,name,task,select,input})
+ }}
+function update(){
+ const counts={Untested:0,Pass:0,Fail:0,Blocked:0,'N/A':0}
+ data.meta=el('meta').value
+ for(const {id,select,input} of rows){counts[select.value]++;select.className=select.value.toLowerCase();data[id]=[select.value,input.value]}
+ el('count').textContent=rows.length+' checks · '+Object.entries(counts).map(([k,v])=>k+' '+v).join(' · ')
+ el('progress').max=rows.length;el('progress').value=rows.length-counts.Untested
+ try{localStorage.setItem(key,JSON.stringify(data));el('notice').textContent='Saved in this browser. Export for a portable copy.'}catch{el('notice').textContent='Local storage unavailable. Export before closing.'}
+}
+document.addEventListener('input',update);update()
+el('save').onclick=()=>{
+ let report=['# FinalForm Phase 2 · 50c6e4e',new Date().toISOString(),data.meta,el('count').textContent],last=''
+ for(const {name,id,task,select,input} of rows){if(last!==name){report.push('## '+name);last=name} report.push(id+'. **'+select.value+'** '+task+' '+input.value)}
+ const link=document.createElement('a');link.href=URL.createObjectURL(new Blob([report.join('\n\n')],{type:'text/markdown'}));link.download='FinalForm-Phase-2-results.md';link.click();setTimeout(()=>URL.revokeObjectURL(link.href),1000)
+}
+</script></html>
