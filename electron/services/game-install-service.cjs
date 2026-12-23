@@ -3,7 +3,6 @@ const {
 } = require('../database/db.cjs')
 
 const {
-  installSteamGame,
   uninstallSteamGame,
 } = require('../installers/steam.cjs')
 
@@ -94,7 +93,7 @@ async function installGame(gameId, sourceId) {
   )
 
   const providers = {
-    steam: installSteamGame,
+    steam: id => require('./native-storage.cjs').install(getDatabase(), id),
     epic: installEpicGame,
     ea: requestEaInstall,
     gog: id => gogService.requestGogInstall(id, source.launch_target),
@@ -164,11 +163,7 @@ function uninstallGame(gameId, sourceId) {
     }
 
     case 'ea':
-      return require('../integrations/ea/ea-app.cjs')
-        .openEaApp('origin2://library/open')
-        .then((result) => result.success
-          ? { success: true, handedOff: true, message: 'Uninstall the game from the EA app library.' }
-          : result)
+      return require('../integrations/ea/ea-app.cjs').uninstallEa(source)
 
     default:
       return {

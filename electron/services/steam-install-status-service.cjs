@@ -139,7 +139,7 @@ function getSteamInstallStatus(
    * fully-installed state.
    */
   const fullyInstalled =
-    manifest.stateFlags === 4
+    manifest.stateFlags === 4 || manifest.updatePending
 
   /*
    * If Steam has download work recorded
@@ -214,7 +214,41 @@ function getSteamInstallStatus(
     }
 }
 
+// Only report updates for owned copies with local manifests. Avoid
+// re-reading libraryfolders.vdf for every game in a large account.
+function getSteamUpdates() {
+  const { getDatabase } = require('../database/db.cjs')
+  const paths = getSteamLibraryPaths()
+  const updates = []
+  if (!paths.length) return { updates, unavailable: true }
+  const sources = getDatabase().prepare(`
+    SELECT g.id, g.title, s.store_game_id AS appId
+    FROM games g JOIN game_sources s ON s.game_id = g.id
+    JOIN installations i ON i.game_source_id = s.id
+    WHERE s.store = 'steam' AND s.owned = 1 AND i.install_state = 'installed'
+    ORDER BY g.title COLLATE NOCASE
+  `).all()
+  let unavailable = false
+  for (const source of sources) {
+    if (!/^\d+$/.test(source.appId)) continue
+    const file = paths.map(root => path.join(root, 'steamapps', 'appmanifest_' + source.appId + '.acf'))
+      .find(candidate => fs.existsSync(candidate))
+    if (!file) { unavailable = true; continue }
+    try {
+      const app = parseManifest(file)
+      if (app.appId !== source.appId) { unavailable = true; continue }
+      if (!app.updatePending) continue
+      updates.push({ ...source, targetBuild: app.targetBuild,
+        active: !app.updatePaused && Boolean(app.stateFlags & (256 | 1024 | 0x700000)),
+        paused: app.updatePaused,
+        downloadedBytes: app.bytesDownloaded, totalBytes: app.bytesToDownload })
+    } catch { unavailable = true }
+  }
+  return { updates, unavailable }
+}
+
 module.exports = {
+  getSteamUpdates,
   getSteamLibraryPaths,
   findSteamManifest,
   getSteamInstallStatus,

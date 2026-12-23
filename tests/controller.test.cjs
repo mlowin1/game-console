@@ -139,3 +139,11 @@ test('pending Discord input is discarded when focus or controller changes', asyn
     assert.deepEqual(pressed, [])
   }
 })
+
+test('DualSense Options emits Menu once and PS is reserved for Steam', t => {
+  const { streams: [stream], commands } = setup(t)
+  stream.emit('open')
+  stream.emit('data', Buffer.concat([event(1, 10, 1), event(1, 9, 1), event(1, 9, 1)]))
+  assert.deepEqual(commands, ['menu'])
+  assert.equal(getControllerMapping('Sony DualSense Motion Sensors').id, 'generic')
+})

@@ -1,0 +1,230 @@
+.hub-layout {
+  --hub-bg: #060a18;
+  --ice: #79ecff;
+  --gutter: 4vw;
+  --glass: rgba(24, 33, 58, .78);
+  --glow: 0 0 0 3px var(--hub-bg), 0 0 24px #8664ff99;
+  display: block;
+  font-family: Inter, "Segoe UI", system-ui, sans-serif;
+}
+.hub-layout button { font-family: inherit }
+.hub-stage {
+  background: radial-gradient(ellipse at 90% 0%, #29205288, transparent 57%),
+    radial-gradient(ellipse at 15% 0%, #10355770, transparent 50%), var(--hub-bg);
+}
+.hub-stage .hub-topbar {
+  flex: 0 0 9vh;
+  min-height: 60px;
+  gap: 1.25vw;
+  padding: 0 var(--gutter);
+  background: #070c1cbb;
+  white-space: nowrap;
+}
+.orbit-brand, .hub-stage .hub-nav, .orbit-hints { display: flex; align-items: center }
+.orbit-brand { gap: .55vw; font-size: 1.55vw; font-weight: 750; letter-spacing: -.055em; color: white }
+.orbit-brand svg { width: 2.45vw; color: white }
+.hub-stage .hub-nav { margin: 0 auto; height: 100%; gap: 1.3vw }
+.hub-nav .hub-nav-item {
+  justify-content: center;
+  height: 65%;
+  width: auto;
+  min-height: 30px;
+  padding: 0 .35vw;
+  background: transparent;
+  font-size: clamp(12px,1.12vw,24px);
+  color: #b4bdd5;
+  font-weight: 550;
+  border: none;
+}
+.hub-nav .hub-nav-item > span:first-of-type { display: inline }
+.hub-nav .hub-nav-item > svg { display: none }
+.hub-nav .hub-nav-item:is(.active,:hover) { color: white; background: transparent }
+.hub-nav .hub-nav-item.active::before {
+  content: "";
+  display: block;
+  position: absolute;
+  inset: auto 10% -3px;
+  width: auto;
+  height: 3px;
+  transform: none;
+  border-radius: 8px;
+  background: var(--ice);
+  box-shadow: 0 0 13px #54dbff;
+}
+.hub-nav .nav-live-dot { position: absolute; right: -4px; top: 10% }
+.hub-topbar .global-search {
+  position: relative;
+  width: 32px;
+  height: 32px;
+  margin: 0;
+  background: transparent;
+  border: none;
+  padding: 0;
+  justify-content: center;
+}
+.global-search svg { pointer-events: none }
+.hub-topbar .global-search input {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+.hub-topbar .global-search input:focus {
+  inset: 0 0 0 auto;
+  opacity: 1;
+  width: 21vw;
+  border-radius: 24px;
+  padding: 0 14px;
+  background: #111932;
+  cursor: text;
+  outline: 2px solid var(--ice);
+}
+.hub-topbar .topbar-actions { gap: .8vw; font-size: clamp(12px,1vw,24px) }
+.hub-topbar :is(.profile-button,.icon-button,.controller-status-button) {
+  min-width: 0;
+  width: clamp(30px,2.7vw,62px);
+  height: clamp(30px,2.7vw,62px);
+  border: none;
+  background: transparent;
+  padding: 0;
+  border-radius: 50%;
+}
+.hub-topbar .profile-avatar {
+  display: grid;
+  place-items: center;
+  width: 100%;
+  height: 100%;
+  color: white;
+  background: linear-gradient(140deg,#408daa,#734ccc 70%,#f3b7ed);
+  border: 1px solid #baccff;
+  border-radius: 50%;
+}
+.orbit-hints {
+  order: 3;
+  flex: 0 0 6vh;
+  justify-content: flex-end;
+  gap: 2vw;
+  padding: 0 var(--gutter);
+  font-size: clamp(12px,1vw,23px);
+  color: #c1cce4;
+  white-space: nowrap;
+  border-top: 1px solid #ffffff14;
+}
+.orbit-hints strong { margin-right: auto; overflow: hidden; text-overflow: ellipsis; color: white }
+.hub-layout button:focus, .hub-topbar .profile-button.active {
+  outline: 2px solid var(--ice) !important;
+  outline-offset: 3px;
+  box-shadow: var(--glow) !important;
+}
+.hub-layout .hub-stage .hub-page { padding: 3vh var(--gutter) }
+.hub-stage.orbit-home .hub-page, .orbit-details .hub-details.details {
+  isolation: isolate;
+  position: relative;
+  min-height: 0;
+  flex: 1;
+  overflow: auto;
+  padding: 0 var(--gutter);
+}
+.orbit-backdrop {
+  position: absolute;
+  inset: 0 0 auto;
+  height: 75vh;
+  background: radial-gradient(ellipse at 75% 42%,#513c95,transparent 60%),#102347;
+  z-index: -1;
+  pointer-events: none;
+}
+.orbit-backdrop img { width: 100%; height: 100%; object-fit: cover; object-position: 65% 32% }
+.orbit-backdrop::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(0deg,var(--hub-bg),#060a18ce 22%,transparent 63%),
+    linear-gradient(90deg,#060a18fc,#060a18ae 36%,transparent 78%);
+}
+.orbit-hero { display: flex; flex-direction: column; justify-content: center; height: 46vh; gap: 2vh }
+.orbit-eyebrow { text-transform: uppercase; color: var(--ice); letter-spacing: .18em; font-size: 1vw; font-weight: 700 }
+.orbit-hero h1, .orbit-details .game-hero-content h1 {
+  font-size: clamp(36px,4.45vw,110px);
+  font-weight: 780;
+  letter-spacing: -.045em;
+  line-height: 1.03;
+  max-width: 55vw;
+  margin: 0;
+  overflow-wrap: anywhere;
+  text-shadow: 0 3px 20px #03081577;
+}
+.orbit-hero h1, .orbit-details .description {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+}
+.orbit-hero p { margin: 0; color: #dae1ef; font-size: 1.15vw }
+.orbit-hero .featured-actions, .orbit-details .details-actions { display: flex; gap: 1.2vw; margin: 1vh 0 }
+.orbit-hero button, .orbit-details .details-actions > button {
+  padding: 0 2vw;
+  height: clamp(40px,6vh,82px);
+  border-radius: 100px;
+  background: var(--glass);
+  border: 1px solid #d8e7ff61;
+  color: white;
+  font-weight: 650;
+  font-size: clamp(14px,1.14vw,28px);
+  cursor: pointer;
+}
+.orbit-hero .primary-action, .orbit-details .details-actions .play-button {
+  background: var(--ice);
+  min-width: 11vw;
+  color: #051427;
+  border: none;
+  box-shadow: 0 3px 30px #42daff38;
+}
+.orbit-home .hub-section { margin: 0 }
+.orbit-home .section-heading { margin: 0 }
+.orbit-home .section-heading h2, .orbit-gallery h2 { font-size: 1.6vw; letter-spacing: -.03em }
+.orbit-home .section-heading svg, .orbit-home .section-heading > span { display: none }
+.orbit-home .game-rail {
+  grid-auto-columns: 11.4%;
+  gap: 1.2vw;
+  padding: 1.9vh 1vw;
+  margin: 0 -1vw;
+  scrollbar-width: none;
+}
+.orbit-home .game-rail .hub-game-card.compact { width: 100% }
+.orbit-library .hub-game-grid { display: grid; grid-template-columns: repeat(7,minmax(0,1fr)); gap: 1.55vw }
+.compact-mode .orbit-library .hub-game-grid { grid-template-columns: repeat(9,minmax(0,1fr)) }
+.compact-mode .orbit-home .game-rail { grid-auto-columns: 9% }
+:is(.orbit-library,.orbit-home) .hub-game-card { border: none; border-radius: .8vw; transition: transform .18s ease }
+:is(.orbit-library,.orbit-home) .hub-game-card:is(:hover,:focus) { transform: translateY(-.3vh) }
+:is(.orbit-library,.orbit-home) .hub-game-card .hub-game-art { aspect-ratio: 2/3; border-radius: inherit }
+:is(.orbit-library,.orbit-home) :is(.hub-game-title,.hub-game-subtitle) { display: none }
+.orbit-home .hub-game-card[data-preview=true] { outline: 2px solid #9edcff88; outline-offset: 3px }
+.orbit-library .all-games-heading h2 { font-size: 2.65vw; letter-spacing: -.04em }
+.orbit-library .filter-tabs { padding: 7px; gap: .45vw }
+.orbit-library .filter-tab { border-radius: 40px; padding: .6vw .9vw; font-size: 1vw }
+.orbit-library .filter-tab.active { background: #72e4ff25; color: var(--ice); border-color: #75e7ff77 }
+.orbit-details .hub-details.details { padding-block: 3vh }
+.orbit-details .game-hero { min-height: 0; margin: 3vh 0; border: none; background: transparent }
+.orbit-details .game-hero-overlay { position: static; background: transparent }
+.orbit-details .game-hero-content { padding: 0; max-width: 55vw }
+.orbit-details .featured-platforms { margin: 2vh 0 }
+.orbit-details .description { margin: 0; max-width: 44vw; font-size: 1.13vw; color: #ced9ee; -webkit-line-clamp: 3 }
+.orbit-details .details-actions { flex-wrap: wrap; padding: 0 }
+.orbit-details .details-actions .favorite-game { display: grid; place-items: center; width: clamp(40px,6vh,82px); padding: 0 }
+.favorite-game[aria-pressed=true] svg { fill: var(--ice); color: var(--ice) }
+.orbit-details .game-stats { margin: 4vh 0; gap: 4vw }
+.orbit-details .game-stats dt { font-size: .84vw }
+.orbit-details .game-stats dd { font-size: 1.2vw }
+.orbit-gallery { margin-bottom: 4vh }
+.orbit-gallery > div { display: flex; gap: 1vw; overflow: auto; padding: 8px }
+.orbit-gallery button { flex: 0 0 22%; border: none; background: transparent; padding: 0; border-radius: 12px }
+.orbit-gallery img { display: block; width: 100%; aspect-ratio: 16/9; object-fit: cover; border-radius: 12px }
+.orbit-gallery .expanded-shot { width: 65vw; margin: 2vh auto }
+@media (max-width: 1080px) {
+  .orbit-brand { font-size: 0 }
+  .hub-stage .hub-nav { gap: .65vw }
+  .hub-topbar time { display: none }
+}
+@media (prefers-reduced-motion: reduce) {
+  .hub-stage .hub-game-card { transition: none; transform: none !important }
+}

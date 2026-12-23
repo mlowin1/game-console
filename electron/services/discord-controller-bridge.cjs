@@ -13,7 +13,7 @@ const COMMAND_KEYS = {
 
 function isDiscordRunning(execFileImpl = execFile) {
   return new Promise((resolve) => {
-    execFileImpl('pgrep', ['-x', 'Discord'], { timeout: 2000 }, (error) => resolve(!error))
+    execFileImpl('pgrep', ['-ix', 'Discord'], { timeout: 2000 }, (error) => resolve(!error))
   })
 }
 

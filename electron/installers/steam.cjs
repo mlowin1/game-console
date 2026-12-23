@@ -2,17 +2,13 @@ const {
   spawn,
 } = require('child_process')
 
-function runSteamUri(uri) {
+function runSteam(...args) {
   try {
-    console.log(
-      `Opening Steam URI: ${uri}`
-    )
-
     const child = spawn(
       'steam',
       [
         '-silent',
-        uri,
+        ...args,
       ],
       {
         detached: true,
@@ -27,12 +23,12 @@ function runSteamUri(uri) {
       }))
       child.once('spawn', () => {
         child.unref()
-        resolve({ success: true, uri })
+        resolve({ success: true })
       })
     })
   } catch (error) {
     console.error(
-      `Failed to open Steam URI ${uri}:`,
+      'Failed to start Steam:',
       error
     )
 
@@ -46,25 +42,23 @@ function runSteamUri(uri) {
   }
 }
 
-async function installSteamGame(appId) {
-  if (!appId) {
-    return {
-      success: false,
-      error: 'Missing Steam AppID',
-    }
+function moveSteamGame(appId, slot) {
+  if (!/^[1-9]\d*$/.test(appId) || !/^\d+$/.test(slot)) throw Error('Invalid Steam move')
+  return runSteam('+app_move', String(appId), String(slot))
+}
+
+async function installSteamGame(appId, slot) {
+  if (slot !== undefined && !/^\d+$/.test(slot)) throw Error('Invalid Steam library')
+  const id = String(appId)
+  if (!/^[1-9][0-9]*$/.test(id) || Number(id) > 0xffffffff) {
+    return { success: false, error: 'Invalid Steam AppID' }
   }
 
-  const installTarget =
-    `steam://install/${appId}`
-
-  console.log(
-    `Requesting Steam install: ${installTarget}`
-  )
-
+  // The install URI opens Steam's location and shortcut wizard even with
+  // -silent. Queue directly and let the manifest confirm download progress.
   return {
-    ...await runSteamUri(installTarget),
+    ...await runSteam('+app_install', id, ...(slot === undefined ? [] : [String(slot)])),
     appId,
-    installTarget,
   }
 }
 
@@ -84,13 +78,22 @@ async function uninstallSteamGame(appId) {
   )
 
   return {
-    ...await runSteamUri(uninstallTarget),
+    ...await runSteam(uninstallTarget),
+    uri: uninstallTarget,
     appId,
     uninstallTarget,
   }
 }
 
 module.exports = {
+  addSteamLibrary: root => runSteam('+library_folder_add', root),
+  verifySteamGame: id => {
+    if (!/^[1-9]\d*$/.test(id)) throw Error('Invalid Steam game')
+    return runSteam('steam://validate/' + id)
+  },
+  moveSteamGame,
+  openSteamSettings: () => runSteam('steam://open/settings'),
+  openSteamDownloads: () => runSteam('steam://open/downloads'),
   installSteamGame,
   uninstallSteamGame,
 }

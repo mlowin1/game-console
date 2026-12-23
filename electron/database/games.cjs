@@ -35,6 +35,7 @@ function getGames() {
           JOIN installations i
             ON i.game_source_id = gs.id
           WHERE gs.game_id = g.id
+            AND gs.owned = 1
             AND i.install_state = 'installed'
         )
         THEN 1
@@ -42,6 +43,7 @@ function getGames() {
       END AS installed
     FROM games g
     LEFT JOIN game_compatibility c ON c.game_id = g.id
+    WHERE EXISTS (SELECT 1 FROM game_sources s WHERE s.game_id = g.id AND s.owned = 1)
     ORDER BY g.title
   `).all()
 
@@ -85,7 +87,7 @@ function getGameDetails(gameId) {
     FROM game_sources gs
     LEFT JOIN installations i
       ON i.game_source_id = gs.id
-    WHERE gs.game_id = ?
+    WHERE gs.game_id = ? AND gs.owned = 1
     ORDER BY
       CASE WHEN i.install_state = 'installed' THEN 0 ELSE 1 END,
       gs.store

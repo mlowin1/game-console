@@ -201,6 +201,7 @@ function parseGameInfo(raw) {
   const task = tasks.find((entry) => entry.isPrimary) ?? tasks[0]
   return {
     id: String(info.gameId),
+    buildId: typeof info.buildId === 'string' ? info.buildId : null,
     title: String(info.name),
     task: task?.path
       ? {
@@ -220,13 +221,15 @@ function findGameInfoFiles(directory) {
   }
 }
 
-function scanInstalledGames(root = getGamesPath()) {
+const libraries = require('../../services/libraries.cjs')
+function scanInstalledGames(root) {
+  if (!root) return libraries.gogRoots().flatMap(dir => scanInstalledGames(dir))
   const games = []
   let entries = []
   try { entries = fs.readdirSync(root, { withFileTypes: true }) } catch { return games }
 
   for (const entry of entries) {
-    if (!entry.isDirectory()) continue
+    if (!entry.isDirectory() || entry.name.startsWith('.ff-move-')) continue
     const installPath = path.join(root, entry.name)
     // Linux installs keep the info file in game/ and ship a start.sh launcher at the top.
     for (const subdirectory of ['', 'game']) {
@@ -259,7 +262,16 @@ function parseProgress(output) {
   }
 }
 
-function startInstall(gameId, platform, { spawnProcess = spawn } = {}) {
+function startUpdate(gameId, installPath, reduced = false) {
+  const game = scanInstalledGames().find(g => g.id === gameId && g.installPath === installPath)
+  if (!game || !/^\d+$/.test(gameId) ||
+      !libraries.gogRoots().some(dir => path.dirname(installPath) === dir && isInside(fs.realpathSync(dir), fs.realpathSync(installPath)))) {
+    return { success: false, error: 'GOG installation changed' }
+  }
+  return startInstall(gameId, game.platform, { updatePath: installPath, reduced })
+}
+
+function startInstall(gameId, platform, { spawnProcess = spawn, updatePath = null, reduced = false } = {}) {
   const key = String(gameId)
   const existing = operations.get(key)
   if (existing && !existing.finished) {
@@ -267,7 +279,7 @@ function startInstall(gameId, platform, { spawnProcess = spawn } = {}) {
   }
   if (!isGogdlInstalled()) return { success: false, error: 'Connect GOG first so gogdl can be set up.' }
 
-  const gamesPath = getGamesPath()
+  const gamesPath = updatePath ? path.dirname(updatePath) : libraries.installFolder('gog')
   fs.mkdirSync(gamesPath, { recursive: true })
 
   // gogdl's Linux downloader reads this file without creating it.
@@ -279,11 +291,12 @@ function startInstall(gameId, platform, { spawnProcess = spawn } = {}) {
   }
 
   const child = spawnProcess(getGogdlPath(), gogdlArgs([
-    'download', key, '--path', gamesPath, '--platform', platform === 'linux' ? 'linux' : 'windows', '--skip-dlcs',
+    updatePath ? 'update' : 'download', key, '--path', updatePath || gamesPath, '--platform', platform === 'linux' ? 'linux' : 'windows', '--skip-dlcs',
+    ...(updatePath && reduced ? ['--max-workers', '1'] : []),
   ]), { env: gogdlEnvironment(), stdio: ['ignore', 'pipe', 'pipe'] })
 
   const operation = {
-    action: 'install',
+    action: updatePath ? 'update' : 'install',
     gameId: key,
     child,
     progress: 0,
@@ -295,6 +308,7 @@ function startInstall(gameId, platform, { spawnProcess = spawn } = {}) {
   operations.set(key, operation)
 
   const collect = (chunk) => {
+    require('../../services/transfer-stats.cjs').collectStats(operation, chunk)
     operation.output = `${operation.output}${chunk.toString()}`.slice(-16000)
     const progress = parseProgress(operation.output)
     if (progress) Object.assign(operation, progress)
@@ -314,7 +328,7 @@ function startInstall(gameId, platform, { spawnProcess = spawn } = {}) {
     if (code === 0 && !operation.cancelled) operation.progress = 100
   })
 
-  return { success: true, gameId: key, action: 'install', pid: child.pid }
+  return { success: true, gameId: key, action: updatePath ? 'update' : 'install', pid: child.pid }
 }
 
 function isInside(root, target) {
@@ -323,7 +337,7 @@ function isInside(root, target) {
 }
 
 function uninstallGame(installPath) {
-  if (!installPath || !isInside(getGamesPath(), installPath)) {
+  if (!installPath || !libraries.gogRoots().some(dir => path.dirname(installPath) === dir && isInside(dir, installPath))) {
     return { success: false, error: 'Refusing to remove a folder outside the GOG games directory.' }
   }
   try {
@@ -439,7 +453,25 @@ function launchGame(game, lifecycle = {}, { spawnProcess = spawn, pollInterval =
   })
 }
 
+async function getVersionPair(game) {
+  if (!isGogdlInstalled() || !/^\d+$/.test(game.id)) return null
+  const result = parseJsonLine(await runGogdl(
+    ['info', game.id, '--platform', game.platform, '--skip-dlcs'], { timeout: 20000 }))
+  if (game.platform === 'linux') {
+    // Linux gameinfo stores the release version on line two. The numeric
+    // version inside goggame-*.info is the schema version, not the release.
+    const lines = fs.readFileSync(path.join(game.installPath, 'gameinfo'), 'utf8').split(/\r?\n/)
+    if (lines[4]?.trim() !== game.id) return null
+    return { installed: lines[1], latest: result?.versionName }
+  }
+  const builds = result?.builds?.items?.filter(item => !item.branch &&
+    item.os === game.platform && String(item.product_id) === game.id)
+  if (!builds?.length || !game.buildId) return null
+  return { installed: game.buildId, latest: builds[0].build_id }
+}
+
 module.exports = {
+  getVersionPair,
   AUTH_URL,
   buildLaunchCommand,
   cancelOperation,
@@ -461,5 +493,6 @@ module.exports = {
   preferredPlatform,
   scanInstalledGames,
   startInstall,
+  startUpdate,
   uninstallGame,
 }

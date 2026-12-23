@@ -30,7 +30,7 @@ async function launchGame(gameId, lifecycle = {}) {
       ON gs.game_id = g.id
     JOIN installations i
       ON i.game_source_id = gs.id
-    WHERE g.id = ?
+    WHERE g.id = ? AND gs.owned = 1
       AND i.install_state = 'installed'
     ORDER BY i.id
     LIMIT 1

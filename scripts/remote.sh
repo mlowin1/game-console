@@ -34,10 +34,18 @@ start() {
   token="$(basename "$dir")-$$-$RANDOM"
   systemctl --user stop "$unit" 2>/dev/null || true
   systemctl --user reset-failed "$unit" 2>/dev/null || true
+  # Native Wayland can ignore focus() after Discord takes the foreground.
+  # Select XWayland only when the desktop exports both display protocols.
+  set -- .
+  local displays
+  displays=$(systemctl --user show-environment | grep -E '^(DISPLAY|WAYLAND_DISPLAY)=.+' || true)
+  if grep -q '^DISPLAY=' <<< "$displays" && grep -q '^WAYLAND_DISPLAY=' <<< "$displays"; then
+    set -- --ozone-platform=x11 .
+  fi
   systemd-run --user --collect --unit="$unit" --working-directory="$dir" \
     --setenv="FINALFORM_RELEASE=$token" --setenv=GAME_CONSOLE_MODE=1 \
     --setenv="PATH=$PATH" --property=Restart=on-failure --property=RestartSec=3 \
-    "$dir/node_modules/electron/dist/electron" . || return 1
+    "$dir/node_modules/electron/dist/electron" "$@" || return 1
   for ((i=0; i<45; i++)); do
     if [[ -f "$dir/.ready" && $(cat "$dir/.ready") == "$token" ]] &&
        systemctl --user is-active --quiet "$unit"; then

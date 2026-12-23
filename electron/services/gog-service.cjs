@@ -151,6 +151,7 @@ function getGogInstallStatus(gameId) {
       state: 'installing',
       appId: id,
       progress: operation.progress,
+      ...require('./transfer-stats.cjs').operationStats(operation),
       downloadedBytes: operation.downloadedBytes,
       totalBytes: operation.totalBytes,
       stagedBytes: 0,

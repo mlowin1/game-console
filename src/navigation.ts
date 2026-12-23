@@ -40,15 +40,44 @@ export function focusControl(target?: HTMLElement | null) {
   target.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'instant' })
 }
 
+// Some rows span the entire screen. Prefer their explicit neighbors when
+// visible and enabled in this scope, otherwise use spatial navigation.
+export function controlIndex(controls: HTMLElement[], rects: Rect[], index: number, direction: Direction | 'secondary') {
+  const selector = controls[index]?.getAttribute('data-pad-' + direction)
+  if (selector) {
+    const target = controls.findIndex(el => el.matches(selector))
+    if (target >= 0) return target
+  }
+  return nextIndex(rects, index, direction)
+}
+
 export function moveFocus(controls: HTMLElement[], direction: Direction | 'secondary') {
   const index = controls.findIndex(el => el === document.activeElement)
-  const next = nextIndex(controls.map(el => el.getBoundingClientRect()), index, direction)
+  const next = controlIndex(controls, controls.map(el => el.getBoundingClientRect()), index, direction)
   focusControl(controls[next])
 }
 
+type Draft = { text: string; cursor: number }
+const graphemes = new Intl.Segmenter(undefined, { granularity: 'grapheme' })
+
+// Keep the cursor on a visible character boundary, including joined emoji.
+export function editDraft({ text, cursor }: Draft, key: string, maxLength: number): Draft {
+  const boundaries = Array.from(graphemes.segment(text), part => part.index)
+  const previous = boundaries.filter(i => i < cursor).at(-1) ?? 0
+  const next = boundaries.find(i => i > cursor) ?? text.length
+  if (key === 'Previous') return { text, cursor: previous }
+  if (key === 'Next') return { text, cursor: next }
+  if (key === 'Clear') return { text: '', cursor: 0 }
+  if (key === 'Delete') return { text: text.slice(0, previous) + text.slice(cursor), cursor: previous }
+  if (key === 'ForwardDelete') return { text: text.slice(0, cursor) + text.slice(next), cursor }
+  const insert = key === 'Space' ? ' ' : key
+  const value = text.slice(0, cursor) + insert + text.slice(cursor)
+  if (value.length > maxLength) return { text, cursor }
+  const end = cursor + insert.length
+  const boundary = Array.from(graphemes.segment(value), part => part.index).find(i => i >= end)
+  return { text: value, cursor: boundary ?? value.length }
+}
+
 export function editText(text: string, key: string, maxLength: number) {
-  if (key === 'Delete') return Array.from(text).slice(0, -1).join('')
-  if (key === 'Clear') return ''
-  const next = text + (key === 'Space' ? ' ' : key)
-  return next.length <= maxLength ? next : text
+  return editDraft({ text, cursor: text.length }, key, maxLength).text
 }

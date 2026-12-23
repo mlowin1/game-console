@@ -1,0 +1,136 @@
+.boot-sky,.setup-screen {
+  position: fixed;
+  inset: 0;
+  z-index: 220;
+  overflow: auto;
+  color: white;
+  background: #020818;
+  font-size: clamp(15px,1.4vw,42px);
+}
+.boot-sky {
+  background: radial-gradient(ellipse at 50% 49%,#11296166,transparent 52%),
+    radial-gradient(ellipse at 72% 56%,#55239152,transparent 39%),#010516;
+  overflow: hidden;
+}
+.boot-sky::before,.boot-sky::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: radial-gradient(1px 1px at 20% 33%,#ffffffc9,transparent) 0 0/67px 83px,
+    radial-gradient(1.6px 1.6px at 62% 81%,#83d5ffb0,transparent) 0 0/143px 111px,
+    radial-gradient(1px 1px at 87% 10%,#c9afff,transparent) 0 0/131px 57px;
+  mask-image: linear-gradient(transparent,#000 44%,transparent 82%);
+  animation: starlight 2.3s ease-out both;
+}
+.boot-sky::after { transform: rotate(19deg) scale(1.4) }
+.hub-layout .boot-sky button.startup-next {
+  position: absolute;
+  inset: 0;
+  padding: 0;
+  color: inherit;
+  background: none;
+  border: 0;
+  outline: none !important;
+  box-shadow: none !important;
+}
+.boot-sky .orbit-brand {
+  position: absolute;
+  top: 21%;
+  width: 100%;
+  left: 0;
+  flex-direction: column;
+  font-size: 6vw;
+  gap: 1.5vh;
+  animation: reveal-brand 1.1s ease-out both;
+}
+.boot-sky .orbit-brand svg { width: 12vw; filter: drop-shadow(0 0 2vw #75ddff66) }
+.boot-horizon { position: absolute; width: 90%; top: 58%; left: 5%; overflow: visible }
+.boot-horizon path {
+  stroke-dasharray: 1;
+  filter: drop-shadow(0 0 4px #7fbfff) drop-shadow(0 0 12px #a33dff);
+  animation: light-trail 1.35s ease-in-out both;
+}
+.boot-dots { position: absolute; bottom: 12%; left: 0; width: 100%; display: flex; justify-content: center; gap: .8vw }
+.boot-dots i { width: .9vw; aspect-ratio: 1; border-radius: 50%; background: #39faff; animation: pulse .85s alternate infinite }
+.boot-dots i:nth-child(2) { animation-delay: .2s }
+.boot-dots i:last-child { animation-delay: .4s }
+@keyframes pulse { from { opacity: .24 } to { opacity: 1; box-shadow: 0 0 15px #09f4ff } }
+@keyframes starlight { from { opacity: .12 } to { opacity: 1 } }
+@keyframes reveal-brand { from { opacity: 0; transform: translateY(3vh) scale(.88) } }
+@keyframes light-trail { from { stroke-dashoffset: 1 } to { stroke-dashoffset: 0 } }
+
+.setup-screen {
+  padding: 4vh 4.5vw;
+  background: radial-gradient(ellipse at 85% 15%,#17336c80,transparent 48%),
+    radial-gradient(ellipse at 65% 90%,#50269066,transparent 52%),#040c20;
+}
+.setup-1 { background: #020818 url('./assets/welcome.png') center / 100% 100% no-repeat }
+.setup-screen :is(header,button,.setup-status,.setup-summary,.setup-progress,.setup-portraits,.setup-actions) {
+  display: flex;
+  align-items: center;
+  gap: 1vw;
+}
+.setup-screen header { justify-content: space-between }
+.setup-screen .orbit-brand { font-size: 2.25vw }
+.setup-screen .orbit-brand svg { width: 3.4vw }
+.setup-progress { gap: .45vw }
+.setup-progress i { width: 3vw; height: .7vw; border-radius: 20px; background: #405779 }
+.setup-progress .lit { background: #25eef5; box-shadow: 0 0 12px #16caff80 }
+.setup-progress strong { border-left: 2px solid #7890b0; padding-left: 1vw; margin-left: .6vw }
+.setup-screen section {
+  margin: 0 auto;
+  max-width: 67vw;
+  min-height: 82vh;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: center;
+  animation: setup-enter .28s ease-out;
+}
+@keyframes setup-enter { from { transform: translateY(10px); opacity: .65 } }
+.setup-screen h1 { font-size: 4.6vw; line-height: 1; letter-spacing: -.045em; margin: 0 0 2vh }
+.setup-1 section { margin: 0; max-width: 39vw }
+.setup-1 h1 { font-size: min(6.1vw,11vh); margin-bottom: 4vh }
+.setup-screen h2 { font-size: 2.55vw; margin: 0; letter-spacing: -.035em }
+.setup-screen p { color: #d3e0f4; font-size: 1.7vw; line-height: 1.42; margin: 1.8vh 0 3vh; max-width: 51vw }
+.setup-screen button {
+  color: white;
+  font-weight: 620;
+  font-size: inherit;
+  border-radius: 3vw;
+  border: 1px solid #c6deffad;
+  background: #05112ec7;
+  cursor: pointer;
+  padding: .8vw 2vw;
+}
+.setup-screen button:hover { background: #174778 }
+.setup-screen .startup-next { background: var(--ice); color: #040e26; border-color: transparent }
+.setup-screen .startup-next:hover { background: white }
+.setup-actions { margin: 4vh 0 1vh; gap: 1.6vw }
+.setup-status { color: #37edf8; font-size: 1.85vw; font-weight: 650; margin: 2vh 0 }
+.setup-status svg,.setup-status i { width: 3vw; height: 3vw }
+.setup-status i { border: .4vw solid #156b91; border-top-color: #42fafa; border-radius: 50%; animation: spin-setup 1s linear infinite }
+@keyframes spin-setup { to { transform: rotate(360deg) } }
+.setup-portraits { margin: 4vh 0 1vh; gap: 2vw }
+.setup-portraits button { padding: 0; border-radius: 50%; border: none }
+.setup-portraits .portrait,.setup-summary .portrait { width: 9vw }
+.setup-portraits button[aria-pressed=true] .portrait { box-shadow: 0 0 0 4px #46eaff,0 0 2vw #9e49ff }
+.setup-summary { font-size: 2.4vw; margin: 2vh 0 }
+.setup-name,.setup-summary { max-width: 100%; overflow-wrap: anywhere }
+.setup-4 section { max-width: 84vw }
+.setup-4 h1 { font-size: 3vw }
+.setup-4 p { font-size: 1.3vw; max-width: none; margin: 0 0 2vh }
+.setup-stores { display: grid; gap: 1.3vh; width: 100% }
+.setup-stores .service-card { display: flex; align-items: center; gap: 1vw; padding: .65vw 1vw; min-height: 10vh; border-radius: 1vw; background: #0b1d3ca8 }
+.setup-stores .service-info { flex: 1; min-width: 0 }
+.setup-stores .service-info strong { font-size: 1.15vw }
+.setup-stores .service-info small { font-size: max(11px,.88vw); overflow-wrap: anywhere }
+.setup-stores .service-info small:first-of-type { display: none }
+.setup-stores .service-action { font-size: 1vw; padding: .55vw 1vw }
+.setup-stores .toggle-switch { padding: 0 }
+.setup-stores .toggle-switch.on { background: #12a0c7 }
+.setup-notice { margin-top: 1vh; color: var(--ice); font-size: 1vw }
+@media (prefers-reduced-motion: reduce) {
+  .boot-sky *,.boot-sky::after,.boot-sky::before,.setup-screen * { animation: none !important }
+}

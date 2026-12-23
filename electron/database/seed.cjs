@@ -196,6 +196,26 @@ function seedDatabase() {
   console.log('Development games seeded successfully.')
 }
 
+// Old builds added these placeholder IDs. Keep user history and real store IDs.
+function retireDemoSources() {
+  getDatabase().prepare(`
+    UPDATE game_sources SET owned = 0
+    WHERE owned = 1 AND id IN (
+      SELECT s.id FROM game_sources s
+      JOIN games g ON g.id = s.game_id
+      JOIN installations i ON i.game_source_id = s.id
+      WHERE i.install_state = 'not_installed' AND i.install_path IS NULL
+        AND i.launch_target IS NULL AND i.launch_method = s.store
+        AND (s.store, s.store_game_id, g.title) IN (
+          ('epic', 'control', 'Control'),
+          ('gog', 'cyberpunk-2077', 'Cyberpunk 2077'),
+          ('gog', 'the-witcher-3', 'The Witcher 3: Wild Hunt')
+        )
+    )
+  `).run()
+}
+
 module.exports = {
+  retireDemoSources,
   seedDatabase,
 }

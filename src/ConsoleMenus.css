@@ -1,0 +1,155 @@
+.portrait {
+  display: inline-grid;
+  flex: none;
+  place-items: center;
+  width: 5vw;
+  aspect-ratio: 1;
+  border-radius: 50%;
+  border: 2px solid #e6eeff;
+  background: #081636;
+  overflow: hidden;
+}
+.portrait:is(.face-0,.face-1,.face-2,.face-3) {
+  background-image: url('./assets/portraits.png');
+  background-size: 200% 200%;
+}
+.face-1 { background-position: 100% 0 }
+.face-2 { background-position: 0 100% }
+.face-3 { background-position: 100% 100% }
+.hub-topbar .profile-button .portrait { display: inline-grid; width: 100%; border-width: 1px }
+.player-picker, .quick-shade {
+  position: fixed;
+  inset: 0;
+  z-index: 210;
+  display: flex;
+  align-items: center;
+  color: white;
+  font-size: clamp(14px,1.18vw,32px);
+}
+.player-picker {
+  flex-direction: column;
+  justify-content: center;
+  background: radial-gradient(ellipse at 32% 35%, #5337a54a, transparent 33%),
+    radial-gradient(ellipse at 78% 8%, #008edd42, transparent 32%),
+    linear-gradient(150deg,#03091a 25%,#10173b 52%,#080a24 78%);
+}
+.player-picker::before {
+  content: "";
+  pointer-events: none;
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(151deg,transparent 25%,#8f59ff26 31%,transparent 36%,#19caff22 50%,transparent 58%,#9158ff21 68%,transparent 76%);
+  filter: blur(2vw);
+}
+.player-picker header,.player-picker footer {
+  position: absolute;
+  inset: 4vh 4vw auto;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.player-picker footer { inset: auto 4vw 3vh auto; gap: 1.5vw }
+.player-picker h1 { font-size: 5.2vw; margin: 0 0 3vh; letter-spacing: -.045em }
+.player-picker button, .quick-panel button, .edit-identity button, .linked-stores button {
+  color: inherit;
+  cursor: pointer;
+  font-size: inherit;
+  background: none;
+  border: none;
+  border-radius: .9vw;
+}
+.player-list {
+  display: flex;
+  max-width: 95vw;
+  overflow-x: auto;
+  gap: 2vw;
+  padding: 4vh 2vw;
+}
+.player-list button {
+  width: 16vw;
+  display: grid;
+  justify-items: center;
+  gap: 1.7vh;
+  font-size: 1.85vw;
+  font-weight: 680;
+  padding: 0;
+}
+.player-list strong { max-width: 100%; white-space: nowrap; text-overflow: ellipsis; overflow: hidden }
+.player-list .portrait { width: min(15vw,29vh) }
+.player-list .portrait svg { width: 50%; height: 50% }
+.hub-layout .player-list button:focus { box-shadow: none !important; outline: none !important }
+.player-list button:is(:focus,:hover) .portrait, .edit-identity [aria-pressed=true] .portrait {
+  border-color: var(--ice);
+  box-shadow: 0 0 0 3px #00dcff,0 0 1.6vw .4vw #ab42ea;
+}
+.player-picker .guest-play { border: 1px solid white; border-radius: 40px; padding: .7vw 4vw; font-size: 1.45vw }
+.player-picker p { color: #bdcce6; margin: 2.5vh 0 0 }
+.quick-shade { justify-content: flex-end; padding: 3vh 2vw; background: #02091b63; backdrop-filter: blur(2px) }
+.quick-panel {
+  width: clamp(465px,39vw,1080px);
+  max-height: 94vh;
+  overflow: auto;
+  display: grid;
+  gap: 1.4vh;
+  padding: 1.65vw;
+  background: radial-gradient(ellipse at 55% 0,#382e6480,transparent 49%),#06142af5;
+  border-radius: 1.6vw;
+  border: 1px solid #97bbef69;
+  box-shadow: 0 20px 70px #030718ad;
+}
+.quick-panel :is(header,footer,button,.power-row,.volume-control), .linked-stores button, .identity-header, .edit-identity {
+  display: flex;
+  align-items: center;
+  gap: 1vw;
+  min-width: 0;
+}
+.quick-panel header { margin-bottom: .6vh }
+.quick-panel :is(header,footer) { justify-content: space-between }
+.quick-panel h2 { font-size: 2vw; margin: 0; letter-spacing: -.045em }
+.quick-panel time { margin-left: auto; white-space: nowrap }
+.quick-panel .portrait { width: 2.4vw }
+.quick-panel .quick-player { max-width: 33%; overflow: hidden; white-space: nowrap; padding: 0; gap: .5vw }
+.quick-panel > button, .volume-control button, .linked-stores button {
+  min-height: 6.6vh;
+  padding: .5vw 1vw;
+  background: #0b1a34ca;
+  border: 1px solid #9abbea69;
+  text-align: left;
+  font-weight: 560;
+}
+.quick-panel button:hover, .linked-stores button:hover, .quick-panel > button[aria-pressed=true] { background: #184472 }
+.quick-panel button svg, .linked-stores svg { flex: none; width: 1.6vw; height: 1.6vw }
+.quick-panel button > span:not(.portrait), .linked-stores span {
+  margin-left: auto;
+  max-width: 49%;
+  text-overflow: ellipsis;
+  overflow: hidden;
+  white-space: nowrap;
+}
+.quick-panel .all-settings svg:last-child { margin-left: auto }
+.quick-panel .volume-row { flex: 1 }
+.volume-row meter { flex: 1; min-width: 0; height: 2.2vh }
+.volume-row meter::-webkit-meter-bar { background: #364a71; border: none }
+.volume-row meter::-webkit-meter-optimum-value { background: #1be9ea }
+.power-row { border-top: 1px solid #93a8d98a; padding-top: 1.4vh; margin-top: 1vh }
+.power-row button { flex: 1; flex-direction: column; padding: 1vh; gap: .6vh }
+.quick-panel footer { font-size: max(12px,.92vw); color: #c0cfe7 }
+.quick-panel .confirm-power { color: #ffb7ac }
+.account-dashboard { width: 72vw; margin: auto; background: var(--glass); border-radius: 1.6vw; padding: 2vw }
+.identity-header { border-bottom: 1px solid #8096c76e; padding-bottom: 2vh }
+.identity-header > div { min-width: 0 }
+.identity-header h2 { margin: 0; text-overflow: ellipsis; overflow: hidden; white-space: nowrap }
+.identity-header .portrait { width: 7vw }
+.hub-page .identity-header .edit-player { margin-left: auto; border-radius: 40px; background: var(--ice); color: #06142a; flex: none }
+.edit-identity { padding: 2vh 0 }
+.edit-identity label { flex: 1; min-width: 0 }
+.edit-identity button { padding: 0; border-radius: 50% }
+.edit-identity .portrait { width: 4vw }
+:is(.account-panel,.account-dashboard) > h3 { margin: 2vh 0 1.5vh; font-size: 1.7vw }
+.linked-stores { display: grid; gap: 1.2vh }
+.linked-stores button { font-size: max(14px,1.25vw); min-height: 5.8vh }
+.linked-stores button > svg:first-child { fill: white; width: 2.1vw; height: 2.1vw }
+.linked-stores span { display: flex; align-items: center; gap: .6vw; font-size: max(12px,1.05vw) }
+.linked-stores span svg { color: #5bea99 }
+:is(.account-panel,.account-dashboard) > p { font-size: max(12px,1vw); color: #b3c7e5 }
+.switch-player { margin-right: 1vw }

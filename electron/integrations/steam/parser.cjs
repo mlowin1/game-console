@@ -29,7 +29,19 @@ function parseManifest(manifestPath) {
     )
   }
 
+  // Steam combines flags. A paused patch (518) still has an installed
+  // build. A partial first download must never become playable.
+  const flags = toNumber(app.StateFlags)
+  const installedBuild = toNumber(app.buildid)
+  const targetBuild = toNumber(app.TargetBuildID)
+  const updatePending = (flags & 6) === 6 && !(flags & (32 | 128 | 2048)) &&
+    installedBuild > 0 && targetBuild > 0 && targetBuild !== installedBuild
   return {
+    // A transferred build can be present while Steam requests a repair.
+    needsVerification: installedBuild > 0 && (flags & 4) !== 0 && (flags & (32 | 128)) !== 0,
+    targetBuild: String(targetBuild),
+    updatePending,
+    updatePaused: updatePending && Boolean(flags & 512),
     appId:
       String(app.appid),
 

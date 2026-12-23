@@ -1,0 +1,59 @@
+.hub-layout .pad-overlay {
+  background: linear-gradient(#040a1bad,#03071bec),radial-gradient(ellipse at 60% 40%,#41217875,transparent);
+  backdrop-filter: blur(15px);
+}
+.pad-overlay .pad-panel {
+  width: min(78vw,135vh);
+  padding: 2.1vw;
+  border-radius: 1.8vw;
+  background: radial-gradient(ellipse at 90% -10%,#303774aa,transparent 55%),linear-gradient(145deg,#101f3c,#070e22);
+  border: 1px solid #668dc680;
+}
+.pad-panel .pad-heading h2 { display: flex; align-items: center; gap: 1vw; font-size: 2vw; letter-spacing: -.035em }
+.pad-heading h2 svg { color: var(--ice) }
+.pad-panel .pad-heading button { font-size: 1.25vw; border-radius: 3vw; padding: 0 1.5vw; height: 5vh }
+.pad-panel .pad-entry { margin: 2.5vh 0; background: #02091ac7; padding: .6vw; border: 1px solid #516991; border-radius: 1vw }
+.pad-panel .pad-entry button { display: grid; place-items: center; height: 5.5vh; width: 3.4vw }
+.pad-entry button svg { width: 1.45vw }
+.pad-panel .pad-entry output { flex: 1; white-space: pre; overflow: hidden; font-size: 1.85vw; padding: 0 .5vw }
+.pad-panel .pad-entry output::after { content: none }
+.pad-entry output i { display: inline-block; height: 1em; width: 2px; background: var(--ice); vertical-align: -.12em; box-shadow: 0 0 7px var(--ice) }
+.pad-panel .pad-entry span { font-size: 1.1vw; margin-right: .5vw }
+.pad-panel .pad-keys { grid-template-columns: repeat(20,minmax(0,1fr)); gap: .8vw }
+.pad-panel .pad-keys button {
+  grid-column: span 2;
+  height: 7.4vh;
+  border: 1px solid #97bcff38;
+  border-radius: .85vw;
+  color: #f3f6ff;
+  background: linear-gradient(#21385b,#162947);
+  font-size: 1.73vw;
+  font-weight: 550;
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  gap: .35vw;
+}
+.pad-panel .pad-keys button:nth-last-child(-n+6) { grid-column: span 3; font-size: 1.2vw; background: #263864 }
+.pad-panel .pad-keys button:nth-last-child(4) { grid-column: span 5 }
+.pad-panel .pad-keys button:is(.pad-accept,[aria-pressed=true]) { color: var(--ice); background: #164261 }
+.pad-panel .pad-keys button:hover { background: #38527b }
+.pad-panel .pad-keys button:focus { color: #03162c; background: var(--ice) }
+.pad-overlay .pad-panel p { margin-top: 2.4vh; font-size: 1.12vw; color: #c8d5ee }
+@keyframes ff-fade { from { opacity: .4 } }
+@keyframes ff-lift { from { opacity: .25; transform: translateY(1.25vh) } }
+@keyframes ff-slide { from { opacity: .45; transform: translateX(2vw) } }
+@media (prefers-reduced-motion: no-preference) {
+  body:not(.reduce-motion) .hub-stage :is(.hub-page,.hub-details,.settings-content,.orbit-backdrop,.player-picker) { animation: ff-fade .19s ease-out }
+  body:not(.reduce-motion) .hub-stage :is(.pad-panel,.player-list,.orbit-hero h1,.game-hero-main) { animation: ff-lift .2s ease-out }
+  body:not(.reduce-motion) .quick-panel { animation: ff-slide .18s ease-out }
+  body:not(.reduce-motion) .hub-stage :is(.hub-nav-item,.filter-tab,.settings-tab,.destination-tile,.media-service-card,.portrait,.pad-keys button) {
+    transition: background-color .13s,color .12s,border-color .13s,box-shadow .14s;
+  }
+}
+.reduce-motion .hub-layout *, .reduce-motion .hub-layout *::after, .reduce-motion .hub-layout *::before {
+  animation: none !important;
+  transition: none !important;
+  scroll-behavior: auto !important;
+}
+.reduce-motion .hub-game-card:is(:hover,:focus) { transform: none !important }

@@ -7,6 +7,21 @@ export interface Recovery {
 // Store clients can return full command output. Keep raw diagnostics out of the UI.
 export function recoveryFor(error: unknown, operation: Operation): Recovery {
   const text = error instanceof Error ? error.message : String(error ?? '')
+  if (/STEAM_(WEB_API_KEY|ID) is not configured|Steam API returned HTTP (401|403)/i.test(text)) {
+    return { message: 'Check the Steam ID and Web API key in the launcher settings file, then restart FinalForm.' }
+  }
+  if (/Steam library empty, private or incomplete/i.test(text)) {
+    return { message: 'Steam returned no complete library. Check Game Details privacy and retry. Saved games were kept.' }
+  }
+  if (/Epic cancellation still pending/i.test(text)) {
+    return { message: 'Epic is still stopping the download. Wait a few seconds, then retry.' }
+  }
+  if (/Close the EA game/i.test(text)) return { message: 'Close the game before uninstalling.' }
+  if (/EA cleanup failed/i.test(text)) return { message: 'EA did not finish removal. Check the game in the EA app.', services: true }
+  if (/EA launch timeout/i.test(text)) {
+    return { message: 'EA didn’t start the game. Open the EA app in Services to check for updates, sign-in or pending prompts, then retry.', services: true }
+  }
+  if (/Game update in progress/i.test(text)) return { message: 'Wait for the update to finish and try again.' }
   if (/ENOSPC|disk (?:is )?full|no space left|insufficient (?:disk )?space|not enough (?:free |disk )?space|disk quota exceeded/i.test(text)) {
     return { message: 'Storage is full. Free space on the game drive, then try again.' }
   }

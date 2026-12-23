@@ -1,0 +1,191 @@
+.destination-title {
+  margin: 0 0 2vh;
+  font-size: 3.35vw;
+  line-height: 1.1;
+  letter-spacing: -.045em;
+}
+:is(.orbit-store,.orbit-media,.orbit-downloads,.orbit-social,.orbit-settings) .hub-page {
+  isolation: isolate;
+  background: radial-gradient(ellipse at 53% -10%, #633ea84a, transparent 38%),
+    radial-gradient(ellipse at 66% 0%, #017eb147, transparent 27%);
+}
+:is(.orbit-store,.orbit-media,.orbit-downloads,.orbit-social,.orbit-settings) .hub-page h2 {
+  font-size: clamp(20px,1.9vw,48px);
+  letter-spacing: -.03em;
+}
+:is(.orbit-store,.orbit-media,.orbit-downloads,.orbit-social,.orbit-settings) .hub-page
+  :is(.quiet-action,.service-action,.patch-action,.download-action) {
+  border-radius: 40px;
+  font-size: max(13px,1vw);
+  padding: .65vw 1.35vw;
+}
+.orbit-store .store-feature { height: 47vh }
+.orbit-store .destination-heading { margin: 2vh 0 }
+.store-tiles, .orbit-media .media-service-grid {
+  display: grid;
+  grid-template-columns: repeat(4,1fr);
+  gap: 1.4vw;
+  margin-bottom: 6vh;
+}
+.destination-tile, .orbit-media .media-service-card {
+  position: relative;
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  height: 18vh;
+  gap: 1vw;
+  color: white;
+  font-size: 2vw;
+  font-weight: 700;
+  letter-spacing: -.035em;
+  background: radial-gradient(ellipse at 80% 140%,var(--brand,#3979ef),transparent 65%),
+    linear-gradient(140deg,color-mix(in srgb,var(--brand,#3979ef) 40%,#040919),#080b1d 70%);
+  border: 1px solid #b2cdf63d;
+  border-radius: 1.15vw;
+  cursor: pointer;
+  overflow: hidden;
+}
+.destination-tile::after, .media-service-card::after {
+  content: "";
+  position: absolute;
+  inset: auto -7% -51% 0;
+  height: 64%;
+  border-radius: 50%;
+  transform: rotate(-12deg);
+  box-shadow: 0 -2px 18px #ffffff30;
+  background: #ffffff0b;
+}
+.destination-tile svg { width: 5vw; fill: currentColor }
+.destination-tile.steam { --brand: #009eff }
+.destination-tile.epic { --brand: #6d2ed8 }
+.destination-tile.gog { --brand: #9738ff }
+.destination-tile.ea { --brand: #ff284a }
+.orbit-store .game-rail { padding: 10px; grid-auto-columns: 11vw }
+.orbit-store .hub-game-card.compact { width: 100% }
+.orbit-media .hub-page::before {
+  content: "";
+  position: absolute;
+  inset: 0 0 auto;
+  height: 59vh;
+  z-index: -1;
+  background: linear-gradient(0deg,#060a18,transparent 35%),
+    linear-gradient(90deg,#060a18,transparent 62%),url('./assets/ocean.png') center / cover;
+}
+.orbit-media .jellyfin-panel {
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  flex-direction: column;
+  min-height: 39vh;
+  margin: 0;
+  padding: 0;
+  background: transparent;
+  border: none;
+}
+.orbit-media .hub-page .jellyfin-panel h2 { font-size: 4vw; margin: 0 }
+.orbit-media .jellyfin-panel p { font-size: 1.3vw; margin: 0 0 2vh; color: white }
+.orbit-media .jellyfin-actions .service-action, .orbit-downloads .patch-action:not(:disabled) {
+  background: var(--ice);
+  color: #031229;
+  padding: 1vw 2vw;
+  font-size: 1.2vw;
+}
+.orbit-media .media-service-grid {
+  grid-template-columns: none;
+  grid-auto-flow: column;
+  grid-auto-columns: 15.5%;
+  gap: 1.35%;
+  padding: 10px;
+  margin: 0 -10px;
+  overflow-x: auto;
+  scrollbar-width: thin;
+}
+.orbit-media .media-service-card > svg, .orbit-media .media-service-mark { display: none }
+.orbit-media .media-service-copy { text-align: center }
+.orbit-media .media-service-name { font-size: 1.65vw; font-weight: 800 }
+.orbit-media .media-service-copy small { color: white; font-size: .85vw }
+.media-service-card.netflix, .media-service-card.youtube { --brand: #eb0818 }
+.media-service-card.netflix .media-service-name { text-transform: uppercase; color: #ff2b38 }
+.media-service-card.prime-video { --brand: #00aaff }
+.media-service-card.disney-plus { --brand: #1346d5 }
+.media-service-card.max { --brand: #8a32eb }
+.media-service-card.hulu, .media-service-card.spotify { --brand: #0bd789 }
+.media-service-card.apple-tv { --brand: #8594aa }
+.media-service-card.peacock { --brand: #e99622 }
+.social-columns { display: grid; grid-template-columns: 1.12fr 1fr; align-items: start; gap: 3vw }
+.social-activity h2 { margin: 0 0 2vh }
+.social-activity button, .social-profile {
+  display: flex;
+  align-items: center;
+  gap: 1.5vw;
+  width: 100%;
+  text-align: left;
+  font-size: 1.55vw;
+  font-weight: 650;
+  color: white;
+}
+.social-activity button, .social-card, .orbit-settings .settings-content,
+.orbit-downloads :is(.patch-entry,.queue-entry,.download-task:not(.failed)) {
+  background: linear-gradient(115deg,#152449cf,#091831b8);
+  border: 1px solid #97c5ff42;
+  border-radius: 1.2vw;
+}
+.social-activity button { cursor: pointer; padding: .8vw 1.4vw; margin-bottom: 1.4vh }
+.social-activity button > :first-child { width: 5vw; height: 5vw; border-radius: 50%; object-fit: cover; overflow: hidden }
+.social-activity button svg, .social-profile button { margin-left: auto }
+.social-activity small { display: block; font-size: 1vw; color: #bacfea; margin-top: .4vw }
+.social-card { overflow: hidden }
+.social-card .orbit-backdrop { position: relative; height: 24vh; z-index: auto }
+.social-card .orbit-backdrop::after { background: linear-gradient(0deg,#0e1b36,transparent 42%) }
+.social-profile { padding: 0 2vw; font-size: 2vw }
+.orbit-social .discord-panel { background: transparent; border: none; padding: 1.5vw 2vw; margin: 0 }
+.orbit-social .discord-actions .service-action { background: #514ce2; color: white }
+.orbit-social .discord-note { font-size: 1vw; line-height: 1.4 }
+.orbit-downloads .downloads-summary { background: none; border: none; padding: 0; margin: 0 0 2vh }
+.orbit-downloads .downloads-summary h2 { font-size: 1.35vw; color: var(--ice) }
+.orbit-downloads .download-summary-icon { display: none }
+.orbit-downloads :is(.install-queue,.game-updates) { padding: 0; border: none; background: none; margin-bottom: 3vh }
+.orbit-downloads :is(.queue-entry,.patch-entry) { padding: .4vw 1vw; margin: 1vh 0 }
+.orbit-downloads .patch-row { padding: .25vw; border: 0; margin: 0; background: none; font-size: 1.25vw }
+.orbit-downloads .download-task-art {
+  display: grid;
+  place-items: center;
+  flex: 0 0 15vw;
+  width: 15vw;
+  height: 5vw;
+  border-radius: .6vw;
+}
+.orbit-downloads .download-task .download-task-art { flex-basis: 24vw; width: 24vw; height: 10vw }
+.orbit-downloads .download-task-title-row strong { font-size: 1.8vw }
+.orbit-downloads :is(.patch-row span,.install-progress small,.downloads-summary p) { font-size: max(13px,1vw) }
+.orbit-settings .settings-view { display: grid; grid-template-columns: 21vw minmax(0,1fr); gap: 2vw; align-items: start }
+.orbit-settings .settings-sidebar { position: sticky; top: 0 }
+.orbit-settings .settings-tabs {
+  flex-direction: column;
+  gap: .85vh;
+  border: none;
+  background: none;
+  overflow: visible;
+}
+.orbit-settings .settings-tab {
+  display: flex;
+  justify-content: flex-start;
+  gap: 1vw;
+  border: none;
+  border-radius: .75vw;
+  height: 6.5vh;
+  font-size: 1.27vw;
+  color: #dee9ff;
+}
+.orbit-settings .settings-tab span { display: inline }
+.orbit-settings .settings-tab svg { width: 1.8vw; height: 1.8vw }
+.orbit-settings .settings-tab.active { background: #12609291; box-shadow: inset 4px 0 var(--ice); color: white }
+.orbit-settings .settings-content { max-width: none; padding: 1.6vw 2vw; min-height: 65vh }
+.orbit-settings .settings-title-row .eyebrow { display: none }
+.orbit-settings .settings-panel { max-width: none; background: none; border: none }
+.orbit-settings :is(.setting-row,.storage-drive,.storage-game) { background: #0e204072; border-color: #7392cb40 }
+.orbit-settings .setting-row strong, .orbit-settings .storage-drive strong { font-size: max(14px,1.15vw) }
+.orbit-settings :is(.setting-row p,.storage-drive small) { font-size: max(12px,.95vw) }
+.orbit-settings .storage-drive meter::-webkit-meter-optimum-value { background: var(--ice) }
+.orbit-settings .storage-drive + .storage-drive meter::-webkit-meter-optimum-value { background: #ac79ff }
+.orbit-settings .toggle-switch.on { background: #1d99b9 }

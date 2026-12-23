@@ -58,7 +58,7 @@ async function refreshSteamMetadata({
       FROM game_sources gs
       JOIN games g
         ON g.id = gs.game_id
-      WHERE gs.store IN ('steam', 'epic', 'ea', 'gog')
+      WHERE gs.owned = 1 AND gs.store IN ('steam', 'epic', 'ea', 'gog')
         ${storeFilter}
     `).all(...storeParams)
   } else {
@@ -81,7 +81,7 @@ async function refreshSteamMetadata({
       FROM game_sources gs
       JOIN games g
         ON g.id = gs.game_id
-      WHERE gs.store IN ('steam', 'epic', 'ea', 'gog')
+      WHERE gs.owned = 1 AND gs.store IN ('steam', 'epic', 'ea', 'gog')
         ${storeFilter}
         AND (
           g.metadata_refreshed_at IS NULL

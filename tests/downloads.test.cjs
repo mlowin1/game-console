@@ -3,11 +3,12 @@ const assert = require('node:assert/strict')
 const { DatabaseSync } = require('node:sqlite')
 const db = new DatabaseSync(':memory:')
 db.exec(`
+  CREATE TABLE app_settings(key TEXT PRIMARY KEY, value TEXT);
   CREATE TABLE games(id, title, cover_override, cover_image);
   CREATE TABLE game_sources(id, game_id, store, store_game_id, owned);
   CREATE TABLE installations(id, game_source_id, install_state, install_error, install_path, launch_target);
   INSERT INTO games VALUES(1, 'Shared title', NULL, NULL);
-  INSERT INTO game_sources VALUES(1,1,'steam','s',1),(2,1,'epic','e',1),(3,1,'gog','g',1),(4,1,'ea','a',1);
+  INSERT INTO game_sources VALUES(1,1,'steam','123',1),(2,1,'epic','e',1),(3,1,'gog','g',1),(4,1,'ea','a',1);
 `)
 let status
 beforeEach(() => {
@@ -36,7 +37,7 @@ const { getDownloadTasks, installGame, cancelGameInstall, dismissDownloadTask } 
 
 test('simultaneous store copies use their own percentages, bytes and handoff', async () => {
   for (const id of [1, 2, 3, 4]) add(id)
-  status.s = { state: 'downloading', totalBytes: 1000, downloadedBytes: 200 }
+  status[123] = { state: 'downloading', totalBytes: 1000, downloadedBytes: 200 }
   status.e = { state: 'installing', progress: 54 }
   status.g = { state: 'installing', downloadedBytes: 120, totalBytes: 200 }
   status.a = { state: 'not_installed' }
@@ -48,17 +49,17 @@ test('simultaneous store copies use their own percentages, bytes and handoff', a
 
 test('Steam waits for a manifest, stages files, finalizes and records the playable target', async () => {
   add(1)
-  status.s = { state: 'not_installed' }
+  status[123] = { state: 'not_installed' }
   assert.equal((await getDownloadTasks())[0].phase, 'Waiting for Steam')
-  status.s = { state: 'downloading', totalBytes: 40, downloadedBytes: 40, totalStageBytes: 80, stagedBytes: 20 }
+  status[123] = { state: 'downloading', totalBytes: 40, downloadedBytes: 40, totalStageBytes: 80, stagedBytes: 20 }
   const [task] = await getDownloadTasks()
   assert.equal(task.phase, 'Staging files')
   assert.equal(task.progress, 25)
-  status.s.stagedBytes = 80
+  status[123].stagedBytes = 80
   assert.equal((await getDownloadTasks())[0].phase, 'Finalizing')
-  status.s = { state: 'installed', launchTarget: 'steam://rungameid/123', installPath: '/games/test' }
+  status[123] = { state: 'installed', launchTarget: 'steam://rungameid/123', installPath: '/games/test' }
   assert.equal((await getDownloadTasks())[0].progress, 100)
-  assert.equal(row(1).launch_target, status.s.launchTarget)
+  assert.equal(row(1).launch_target, status[123].launchTarget)
   assert.equal(row(1).install_path, '/games/test')
   assert.deepEqual(await getDownloadTasks(), [])
 })

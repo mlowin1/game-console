@@ -24,7 +24,12 @@ test('remote update, rollback and failed startup recovery', { skip: process.plat
     flock() { :; }
     sleep() { :; }
     journalctl() { :; }
-    systemctl() { :; }
+    systemctl() {
+      if [[ "$2" == show-environment ]]; then
+        echo WAYLAND_DISPLAY=wayland-0
+        if [[ -f "$HOME/xwayland" ]]; then echo DISPLAY=:0; fi
+      fi
+    }
     npm() {
       mkdir -p node_modules/electron/dist
       touch node_modules/electron/dist/electron
@@ -39,6 +44,7 @@ test('remote update, rollback and failed startup recovery', { skip: process.plat
           --setenv=FINALFORM_RELEASE=*) token=\${arg#*RELEASE=} ;;
         esac
       done
+      echo "$*" > "$HOME/arguments"
       echo "$dir" >> "$HOME/starts"
       if [[ ! -f "$dir/broken" ]]; then echo "$token" > "$dir/.ready"; fi
     }
@@ -57,8 +63,12 @@ test('remote update, rollback and failed startup recovery', { skip: process.plat
   }
   run('rollback', undefined, 1)
   run('deploy', archive(false))
+  const args = () => fs.readFileSync(path.join(home, 'arguments'), 'utf8')
+  assert.doesNotMatch(args(), /--ozone-platform/)
+  fs.writeFileSync(path.join(home, 'xwayland'), '')
   const first = link('current')
   run('deploy', archive(false))
+  assert.match(args(), /--ozone-platform=x11/)
   const second = link('current')
   assert.notEqual(first, second)
   assert.equal(link('previous'), first)

@@ -1,5 +1,7 @@
 import { useLayoutEffect, useRef, useState } from 'react'
-import { editText, focusControl } from './navigation'
+import { ArrowLeft, ArrowRight, Delete, Search, UserRound } from 'lucide-react'
+import { editDraft, focusControl } from './navigation'
+import { cue } from './feedback'
 
 type Props = {
   field: 'search' | 'profile'
@@ -7,42 +9,69 @@ type Props = {
   onClose: (value?: string) => void
 }
 
+const letters = ["1234567890", "qwertyuiop", "asdfghjkl'", "zxcvbnm.-_"]
+const symbols = ["1234567890", "!@#$%^&*()", "[]{}<>:;?+", '=~|/.,-_"\\']
+
 export default function ControllerKeyboard({ field, initial, onClose }: Props) {
-  const [draft, setDraft] = useState(initial)
+  const [{ text, cursor }, setDraft] = useState({ text: initial, cursor: initial.length })
   const [upper, setUpper] = useState(false)
+  const [special, setSpecial] = useState(false)
   const first = useRef<HTMLButtonElement>(null)
+  const caret = useRef<HTMLElement>(null)
   const search = field === 'search'
   const limit = search ? 128 : 32
   const submit = search ? 'Search' : 'Save'
-  const keys = [..."1234567890qwertyuiopasdfghjkl'zxcvbnm.-_", 'Shift', 'Space', 'Delete', 'Clear', submit]
+  const layout = (special ? symbols : letters).join('')
+  const keys = [...layout, special ? 'ABC' : 'Symbols', 'Shift', 'Space', 'Delete', 'Clear', submit]
+  const edit = (key: string) => setDraft(old => editDraft(old, key, limit))
 
   useLayoutEffect(() => { focusControl(first.current) }, [])
+  useLayoutEffect(() => {
+    caret.current?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+  }, [text, cursor])
+
+  function press(key: string) {
+    if (key === submit) onClose(text)
+    else if (key === 'Symbols' || key === 'ABC') setSpecial(!special)
+    else if (key === 'Shift') { setUpper(!upper); setSpecial(false) }
+    else edit(key)
+  }
 
   return (
-    <div className="pad-overlay" role="dialog" aria-modal="true" aria-labelledby="pad-title">
+    <div className="pad-overlay" role="dialog" aria-modal="true" aria-labelledby="pad-title"
+      onKeyDown={event => {
+        if (event.altKey || event.metaKey || event.ctrlKey || event.nativeEvent.isComposing) return
+        const key = event.key
+        if (key === 'Backspace' || key === 'Delete' || key.length === 1) {
+          event.preventDefault()
+          cue('type')
+          edit(key === 'Backspace' ? 'Delete' : key === 'Delete' ? 'ForwardDelete' : key)
+        }
+      }}>
       <div className="pad-panel">
         <div className="pad-heading">
-          <h2 id="pad-title">{search ? 'Search your games' : 'Display name'}</h2>
+          <h2 id="pad-title">{search ? <Search /> : <UserRound />}{search ? 'Search your games' : 'Display name'}</h2>
           <button onClick={() => onClose()}>Cancel</button>
         </div>
         <div className="pad-entry">
-          <output aria-live="polite">{draft || ' '}</output>
-          <span>{draft.length} / {limit}</span>
+          <button data-edit="previousTab" aria-label="Move cursor left" onClick={() => edit('Previous')}><ArrowLeft /></button>
+          <output aria-live="polite">{text.slice(0, cursor)}<i ref={caret} />{text.slice(cursor)}</output>
+          <span>{text.length} / {limit}</span>
+          <button data-edit="nextTab" aria-label="Move cursor right" onClick={() => edit('Next')}><ArrowRight /></button>
         </div>
         <div className="pad-keys">
-          {keys.map(key => {
+          {keys.map((key, index) => {
             const label = upper && key.length === 1 ? key.toUpperCase() : key
-            return <button key={key} ref={key === 'q' ? first : undefined}
-              aria-pressed={key === 'Shift' ? upper : undefined}
+            return <button key={index} ref={index === 10 ? first : undefined}
+              data-edit={key === 'Delete' ? 'secondary' : key === 'Space' ? 'triangle' : undefined}
+              data-pad-left={index < 40 && index % 10 === 0 ? '.pad-keys button:nth-child(' + (index + 10) + ')' : undefined}
+              data-pad-right={index < 40 && index % 10 === 9 ? '.pad-keys button:nth-child(' + (index - 8) + ')' : undefined}
+              aria-pressed={key === 'Shift' ? upper && !special : undefined}
               className={key === submit ? 'pad-accept' : undefined}
-              onClick={() => {
-                if (key === submit) onClose(draft)
-                else if (key === 'Shift') setUpper(value => !value)
-                else setDraft(value => editText(value, label, limit))
-              }}>{label}</button>
+              onClick={() => press(label)}>{key === 'Delete' && <Delete size={17} />}{label}</button>
           })}
         </div>
-        <p>D-pad to move · Select to type · Back to cancel</p>
+        <p>L1 / R1  Move cursor　 ·　 △  Space　 ·　 □  Delete　 ·　 Options  {submit}　 ·　 ◯  Cancel</p>
       </div>
     </div>
   )

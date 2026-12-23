@@ -11,13 +11,12 @@ import {
 import {
   ArrowDownToLine,
   Bell,
-  ChevronDown,
+  Heart,
   ChevronRight,
   CircleCheck,
   Clock3,
   Download,
   ExternalLink,
-  Film,
   Gamepad2,
   Grid2X2,
   HardDrive,
@@ -40,6 +39,7 @@ import {
   Tv,
   UserRound,
   UsersRound,
+  Volume2,
 } from 'lucide-react'
 import {
   siBattledotnet,
@@ -51,8 +51,16 @@ import {
   siSteam,
   siUbisoft,
 } from 'simple-icons'
-import logoMark from './assets/finalform-icon.png'
+import { Brand, Backdrop, Cover, ConsoleClock, Gallery } from './ConsoleChrome'
 import './App.css'
+import './orbit.css'
+import './Destinations.css'
+import { PlayerPicker, Portrait, usePlayers } from './Players'
+import { QuickPanel } from './QuickPanel'
+import './ConsoleMenus.css'
+import { cue, levelLabels, useFeedback } from './feedback'
+import './Feedback.css'
+import { Startup } from './Startup'
 
 type ArtworkOption = {
   id: number
@@ -81,6 +89,7 @@ type HubView =
   | 'settings'
 
 type LibraryFilter =
+  | 'favorites'
   | 'all'
   | 'installed'
   | 'not-installed'
@@ -95,6 +104,7 @@ type SettingsTab =
   | 'controller'
   | 'interface'
   | 'downloads'
+  | 'storage'
   | 'game'
   | 'system'
 
@@ -210,11 +220,24 @@ function isActiveDownload(task: DownloadTask) {
   return task.state === 'installing' || task.state === 'downloading'
 }
 
+function transferLabel({ bytesPerSecond, etaSeconds }: TransferStats) {
+  if (!bytesPerSecond || !Number.isFinite(bytesPerSecond) || bytesPerSecond <= 0) return ''
+  const speed = formatBytes(Math.max(1, bytesPerSecond)) + '/s'
+  if (!etaSeconds || !Number.isFinite(etaSeconds) || etaSeconds <= 0) return speed
+  const minutes = Math.ceil(etaSeconds / 60)
+  const remaining = etaSeconds < 60 ? `${Math.ceil(etaSeconds)}s`
+    : minutes < 60 ? `${minutes}m`
+    : [`${Math.floor(minutes / 60)}h`, minutes % 60 ? `${minutes % 60}m` : ''].filter(Boolean).join(' ')
+  return `${speed} · About ${remaining} left`
+}
+
 function InstallProgress({ task }: { task: DownloadTask }) {
   const { progress, downloadedBytes, totalBytes } = task
   const amount = totalBytes > 0 ? `${formatBytes(downloadedBytes)} / ${formatBytes(totalBytes)}`
     : downloadedBytes > 0 ? formatBytes(downloadedBytes) : null
   const label = `${storeLabel(task.store)} · ${task.phase}`
+  const rate = task.phase === 'Downloading' && !task.unavailable ? transferLabel(task) : ''
+  const details = [amount && task.store === 'gog' ? amount + ' written' : amount, rate].filter(Boolean).join(' · ')
   return (
     <div className="install-progress">
       <div className="install-progress-header">
@@ -226,19 +249,21 @@ function InstallProgress({ task }: { task: DownloadTask }) {
         <i className={progress === null ? 'indeterminate' : undefined}
           style={progress === null ? undefined : { width: `${progress}%` }} />
       </div>
-      {amount && <small>{amount}</small>}
+      {details && <small>{details}</small>}
     </div>
   )
 }
 
-function preferredStoreName(game: GameDetails | null) {
+function preferredInstallSource(game: GameDetails | null) {
   const ownedSources =
     game?.sources.filter((source) => source.owned) ?? []
-  const source =
-    ownedSources.find((item) => item.install_state === 'installed') ??
+  return ownedSources.find((item) => item.install_state === 'installed') ??
     ownedSources.find((item) => item.store === 'steam') ??
     ownedSources[0]
+}
 
+function preferredStoreName(game: GameDetails | null) {
+  const source = preferredInstallSource(game)
   if (source?.store === 'epic') {
     return 'Legendary'
   }
@@ -279,6 +304,7 @@ const controllerLabels = {
 }
 
 function App() {
+  const feedback = useFeedback()
   const [controllerStatus, setControllerStatus] = useState<ControllerStatus>('searching')
   const controllerLabel = controllerLabels[controllerStatus]
   const controllerReady = controllerStatus === 'connected'
@@ -300,6 +326,49 @@ function App() {
   const [activeView, setActiveView] =
     useState<HubView>('home')
 
+  const [homeId, setHomeId] = useState<number | null>(null)
+  const [focusId, setFocusId] = useState<number | null>(null)
+  const [managing, setManaging] = useState(false)
+  const profiles = usePlayers()
+  const { name: profileName, favorites, compact: compactMode, avatar } = profiles.player
+  const [menu, setMenu] = useState<'startup' | 'replay' | 'quick' | 'players' | 'new' | null>('startup')
+  const menuOrigin = useRef<HTMLElement | null>(null)
+  const [editing, setEditing] = useState(false)
+  function toggleFavorite(id: number) {
+    profiles.change({ favorites: favorites.includes(id) ? favorites.filter(item => item !== id) : [...favorites, id] })
+  }
+  function showMenu(next: 'quick' | 'players') {
+    if (!menu) menuOrigin.current = document.activeElement as HTMLElement
+    setMenu(next)
+  }
+  const restoreMenuFocus = useRef<HTMLElement | null>(null)
+  function dismissMenu() {
+    setMenu(null)
+    const origin = menuOrigin.current
+    menuOrigin.current = null
+    if (origin?.isConnected && origin !== document.body) {
+      restoreMenuFocus.current = origin
+    } else pendingFocus.current = '.hub-nav-item.active'
+  }
+  function startPlayer() {
+    setMenu(null)
+    menuOrigin.current = null
+    setEditing(false)
+    setLibrarySearch('')
+    setLibraryFilter('all')
+    setSortBy('recent')
+    setHomeId(null)
+    setFocusId(null)
+    navigateTo('home')
+    history.current = []
+    pendingFocus.current = '.hub-nav-item.active'
+  }
+  function goSettings(tab: SettingsTab) {
+    setMenu(null)
+    setSettingsTab(tab)
+    navigateTo('settings')
+    pendingFocus.current = '.settings-tab.active'
+  }
   const [libraryFilter, setLibraryFilter] =
     useState<LibraryFilter>('all')
 
@@ -314,16 +383,6 @@ function App() {
 
   const [libraryMessage, setLibraryMessage] =
     useState<string | null>(null)
-
-  const [profileName, setProfileName] =
-    useState(() =>
-      window.localStorage.getItem('game-console-profile') || 'Player'
-    )
-
-  const [compactMode, setCompactMode] =
-    useState(() =>
-      window.localStorage.getItem('game-console-compact') === 'true'
-    )
 
   const [syncingEpic, setSyncingEpic] =
     useState(false)
@@ -397,6 +456,97 @@ function App() {
   const [games, setGames] =
     useState<Game[]>([])
 
+  const [storeChecks, setStoreChecks] = useState<StoreCheck[]>([])
+  const [checkingStores, setCheckingStores] = useState(true)
+  const [storeError, setStoreError] = useState(false)
+  const checkSequence = useRef(0)
+  const storeUpdates = storeChecks.flatMap(result => result.updates)
+  const incomplete = storeError || storeChecks.some(result => result.checked < result.total)
+  async function checkStoreUpdates(force = false) {
+    const sequence = ++checkSequence.current
+    setCheckingStores(true)
+    try {
+      const checks = await window.launcher.getStoreUpdates(force)
+      if (sequence !== checkSequence.current) return
+      setStoreChecks(checks)
+      setStoreError(false)
+    } catch {
+      if (sequence === checkSequence.current) setStoreError(true)
+    } finally {
+      if (sequence === checkSequence.current) setCheckingStores(false)
+    }
+  }
+  useEffect(() => {
+    void checkStoreUpdates()
+    const timer = window.setInterval(() => void checkStoreUpdates(), 15 * 60 * 1000)
+    return () => { ++checkSequence.current; window.clearInterval(timer) }
+  }, [games])
+
+  const pendingEa = storeUpdates.some(row => row.store === 'ea')
+  useEffect(() => {
+    if (!pendingEa) return
+    const refresh = () => void checkStoreUpdates(true)
+    window.addEventListener('focus', refresh)
+    return () => window.removeEventListener('focus', refresh)
+  }, [pendingEa])
+
+  const trackingPatch = storeUpdates.some(row => row.state === 'Updating')
+  useEffect(() => {
+    if (!trackingPatch) return
+    const timer = window.setInterval(() => void checkStoreUpdates(false), 4000)
+    return () => window.clearInterval(timer)
+  }, [trackingPatch])
+
+  const [steamUpdates, setSteamUpdates] = useState<SteamUpdate[]>([])
+  const gameUpdates = [
+    ...steamUpdates.map(update => ({ ...update, store: 'steam' as const })),
+    ...storeUpdates,
+  ].sort((a, b) => a.title.localeCompare(b.title, undefined, { numeric: true }))
+  const [savingUpdates, setSavingUpdates] = useState(false)
+  const [policy, setPolicy] = useState<{ label: string; allowed: boolean; reduced: boolean } | null>(null)
+  useEffect(() => {
+    let stopped = false
+    const read = () => window.launcher.getUpdateSettings().then(value => {
+      if (!stopped) setPolicy(value)
+    }).catch(() => { if (!stopped) setPolicy(null) })
+    if (!savingUpdates) void read()
+    const timer = window.setInterval(() => { if (!savingUpdates) void read() }, 30000)
+    return () => { stopped = true; window.clearInterval(timer) }
+  }, [savingUpdates])
+  async function cycleUpdateSetting(key: 'window' | 'reduced') {
+    if (savingUpdates) return
+    setSavingUpdates(true)
+    try { setPolicy(await window.launcher.cycleUpdateSetting(key)) }
+    catch { setHubIssue({ message: 'Couldn’t save download settings. Try again.' }) }
+    finally { setSavingUpdates(false) }
+  }
+  const [autoGames, setAutoGames] = useState(false)
+  const [updateTick, refreshUpdates] = useState(0)
+  const [requesting, setRequesting] = useState<string[]>([])
+  const [updateWarning, setUpdateWarning] = useState(false)
+  useEffect(() => {
+    let stopped = false
+    let timer: number
+    let resultPending = false
+    async function check() {
+      try {
+        const result = await window.launcher.getSteamUpdates()
+        resultPending = result.updates.some(u => u.state === 'Requested' || u.state === 'Updating')
+        if (!stopped) {
+          setAutoGames(result.automatic)
+          setSteamUpdates(result.updates)
+          setUpdateWarning(result.unavailable)
+        }
+      } catch {
+        if (!stopped) setUpdateWarning(true)
+      } finally {
+        if (!stopped) timer = window.setTimeout(check, activeView === 'downloads' || resultPending ? 4000 : 60000)
+      }
+    }
+    void check()
+    return () => { stopped = true; window.clearTimeout(timer) }
+  }, [games, activeView, updateTick])
+
   const [downloadTasks, setDownloadTasks] =
     useState<DownloadTask[]>([])
 
@@ -415,6 +565,23 @@ function App() {
     >('stopped')
 
   const activeDownloads = downloadTasks.filter(isActiveDownload)
+  const [installQueue, setInstallQueue] = useState<InstallQueue>({ running: false, items: [] })
+  const readyToInstall = games.filter(game => !game.installed &&
+    !installQueue.items.some(item => item.gameId === game.id) &&
+    !activeDownloads.some(item => item.game_id === game.id))
+  const queueRevision = useRef(0)
+  async function changeQueue(action: QueueAction, sourceId?: number) {
+    const revision = ++queueRevision.current
+    try {
+      const state = await window.launcher.changeInstallQueue(action, sourceId)
+      if (revision === queueRevision.current) setInstallQueue(state)
+    } catch {
+      const message = 'Couldn’t change the install queue. Check the game and try again.'
+      if (selectedGameRef.current) setIssue({ gameId: selectedGameRef.current.id, message })
+      else setHubIssue({ message })
+    }
+  }
+  const [eaHandoff, setEaHandoff] = useState(false)
   const [startingInstalls, setStartingInstalls] = useState<number[]>([])
   const refreshDownloads = useRef<() => Promise<void>>(async () => {})
   const [downloadWarning, setDownloadWarning] = useState(false)
@@ -482,11 +649,6 @@ function App() {
   }, [activeView])
 
   useEffect(() => {
-    window.localStorage.setItem('game-console-profile', profileName)
-  }, [profileName])
-
-  useEffect(() => {
-    window.localStorage.setItem('game-console-compact', String(compactMode))
     document.body.classList.toggle('compact-mode', compactMode)
   }, [compactMode])
 
@@ -495,7 +657,7 @@ function App() {
     requestId.current++
     setLoadingDetails(false)
     returnControl.current = null
-    pendingFocus.current = activeView !== view || selectedGame ? '.hub-nav-item.active' : null
+    pendingFocus.current = activeView !== view || selectedGame ? '.hub-nav-item.active, .profile-button.active' : null
     setSelectedGame(null)
     setHubIssue(null)
     setActiveView(view)
@@ -702,7 +864,10 @@ function App() {
     let previous: DownloadTask[] = []
     async function refreshDownloadTasks() {
       try {
+        const revision = queueRevision.current
         const snapshot = await window.launcher.getDownloadTasks()
+        const pending = await window.launcher.getInstallQueue().catch(() => null)
+        if (!cancelled && pending && revision === queueRevision.current) setInstallQueue(pending)
         const tasks = snapshot.map(task => {
           if (!task.unavailable) return task
           const last = previous.find(old => old.source_id === task.source_id && isActiveDownload(old))
@@ -756,6 +921,45 @@ function App() {
     }
   }, [])
 
+  const [storage, setStorage] = useState<StorageReport | null>(null)
+  const [libraryChoice, setLibraryChoice] = useState<{ store: 'ea' | 'steam'; id: string } | null>(null)
+  const [moveChoice, setMoveChoice] = useState<{ sourceId: number; target: string } | null>(null)
+  const [storageBusy, setStorageBusy] = useState(false)
+  const [storageNotice, setStorageNotice] = useState('')
+  async function storageAction(action: () => Promise<string>) {
+    if (storageBusy) return
+    setStorageBusy(true)
+    setStorageNotice('')
+    try { setStorageNotice(await action()) }
+    catch { setStorageNotice('Could not complete the request. Check the drive and refresh Storage.') }
+    finally { setStorageBusy(false) }
+  }
+  const [storageTick, refreshStorage] = useState(0)
+  const [storageStatus, setStorageStatus] = useState<'loading' | 'ready' | 'failed'>('loading')
+  const [storageSource, setStorageSource] = useState<number | undefined>()
+  const viewingStorage = activeView === 'settings' && settingsTab === 'storage' && !selectedGame
+  useEffect(() => {
+    if (!viewingStorage) return
+    let stopped = false
+    setMoveChoice(null)
+    setLibraryChoice(null)
+    setStorageStatus('loading')
+    window.launcher.getStorage().then(report => {
+      if (stopped) return
+      setStorage(report)
+      setStorageStatus('ready')
+    }).catch(() => { if (!stopped) setStorageStatus('failed') })
+    return () => { stopped = true }
+  }, [viewingStorage, storageTick])
+
+  const repairPending = storage?.games.some(game => game.needsVerification)
+  useEffect(() => {
+    if (!viewingStorage || !repairPending) return
+    const refresh = () => refreshStorage(n => n + 1)
+    window.addEventListener('focus', refresh)
+    return () => window.removeEventListener('focus', refresh)
+  }, [viewingStorage, repairPending])
+
   const [installSizeBytes, setInstallSizeBytes] =
     useState<number | null>(null)
 
@@ -773,6 +977,11 @@ function App() {
       return () => { cancelled = true }
     }
 
+    const measured = storage?.games.find(row => row.sourceId === storageSource && row.id === gameId)
+    if (measured) {
+      setInstallSizeBytes(measured.bytes)
+      return
+    }
     window.launcher.getGameInstallStatus(gameId)
       .then((status) => {
         if (!cancelled) {
@@ -784,7 +993,7 @@ function App() {
       })
 
     return () => { cancelled = true }
-  }, [selectedGame])
+  }, [selectedGame, storage, storageSource])
 
   useEffect(() => {
     if (keyboard || showInstallConfirm || showUninstallConfirm || restorePlayFor === null || runtimeStatus !== 'stopped' || actionState !== 'idle' || startingInstalls.includes(restorePlayFor)) return
@@ -823,7 +1032,8 @@ function App() {
             pendingSession.current = null
             setRestorePlayFor(selectedGame!.id)
             if (result.failed) {
-              setIssue({ gameId: selectedGame!.id, ...recoveryFor(null, 'launch') })
+              const installed = selectedGame!.sources.find(source => source.install_state === 'installed')
+              setIssue({ gameId: selectedGame!.id, ...recoveryFor(installed?.store === 'ea' ? 'EA launch timeout' : null, 'launch') })
             }
           }
         }
@@ -867,11 +1077,18 @@ function App() {
     if (dialog) {
       if (!dialog.contains(document.activeElement)) {
         const controls = controlsIn(dialog)
-        focusControl(controls[opened ? 0 : Math.min(lastPosition.current, controls.length - 1)])
+        const current = dialog.querySelector<HTMLElement>('.player-choice[aria-pressed=true]')
+        focusControl(current ?? controls[opened ? 0 : Math.min(lastPosition.current, controls.length - 1)])
       }
       return
     }
     if (changed && !selectedGame) document.querySelector('.hub-page')?.scrollTo(0, 0)
+    const menuTarget = restoreMenuFocus.current
+    restoreMenuFocus.current = null
+    if (menuTarget?.isConnected && !menuTarget.matches(':disabled')) {
+      focusControl(menuTarget)
+      return
+    }
     const requested = pendingFocus.current
     pendingFocus.current = null
     if (requested) {
@@ -890,7 +1107,7 @@ function App() {
       const origin = returnControl.current
       returnControl.current = null
       focusControl((origin && document.querySelector<HTMLElement>(origin)) ||
-        document.querySelector<HTMLElement>('.hub-nav-item.active'))
+        document.querySelector<HTMLElement>('.hub-nav-item.active, .profile-button.active'))
     } else {
       const controls = controlsIn(document)
       focusControl(controls[Math.min(lastPosition.current, controls.length - 1)])
@@ -900,7 +1117,7 @@ function App() {
   function closeKeyboard(value?: string) {
     setKeyboard(null)
     if (keyboard === 'profile') {
-      if (value !== undefined) setProfileName(value)
+      if (value?.trim()) profiles.change({ name: value.trim() })
       pendingFocus.current = '[data-entry="profile"]'
     } else if (value !== undefined) {
       setLibrarySearch(value)
@@ -912,6 +1129,28 @@ function App() {
 
   const handleController = useEffectEvent((command: ControllerCommand) => {
     const dialog = document.querySelector('[role="dialog"]')
+    if (dialog?.matches('.pad-overlay')) {
+      const shortcut = dialog.querySelector<HTMLButtonElement>('[data-edit="' + command + '"]')
+      if (shortcut) { shortcut.click(); return }
+      if (command === 'menu') { dialog.querySelector<HTMLButtonElement>('.pad-accept')?.click(); return }
+    }
+    if (command === 'triangle') command = 'menu'
+    if (command === 'back' && !dialog?.matches('.setup-screen,.pad-overlay,.quick-shade')) cue('back')
+    if ((menu === 'startup' || menu === 'replay') && command === 'back') {
+      dialog?.querySelector<HTMLButtonElement>('[data-setup-back], .pad-heading button, .boot-sky button')?.click()
+      return
+    }
+    if (menu && command === 'back') {
+      if (menu === 'new') setMenu('players')
+      else if (menu === 'quick') document.querySelector<HTMLButtonElement>('[data-quick-back]')?.click()
+      else dismissMenu()
+      return
+    }
+    if (menu === 'quick' && document.activeElement?.matches('.volume-row') &&
+        (command === 'left' || command === 'right')) {
+      document.querySelector<HTMLButtonElement>(command === 'left' ? '[data-volume="-5"]' : '[data-volume="5"]')?.click()
+      return
+    }
     if (command === 'back') {
       if (keyboard) closeKeyboard()
       else if (showInstallConfirm) closeInstallConfirmation()
@@ -929,20 +1168,27 @@ function App() {
       } else {
         const prior = history.current.pop()
         setActiveView(prior ?? 'home')
-        pendingFocus.current = '.hub-nav-item.active'
+        pendingFocus.current = '.hub-nav-item.active, .profile-button.active'
         if (!prior && activeView === 'home') {
           pendingFocus.current = null
-          focusControl(document.querySelector('.hub-nav-item.active'))
+          focusControl(document.querySelector('.hub-nav-item.active, .profile-button.active'))
         }
       }
       return
     }
-    if (command === 'menu') {
+    if (command === 'previousTab' || command === 'nextTab') {
       if (!dialog) {
-        setSettingsTab('account')
-        navigateTo('settings')
-        pendingFocus.current = '.settings-tab.active'
+        cue('tab')
+        const index = navigationItems.findIndex(item => item.id === activeView)
+        const count = navigationItems.length
+        const next = command === 'nextTab' ? index + 1 : (index < 0 ? count : index) - 1
+        navigateTo(navigationItems[(next + count) % count].id)
       }
+      return
+    }
+    if (command === 'menu') {
+      if (menu === 'quick') { cue('back'); dismissMenu() }
+      else if (!dialog) { cue('select'); showMenu('quick') }
       return
     }
     const controls = controlsIn(dialog ?? document)
@@ -955,13 +1201,16 @@ function App() {
       lastPosition.current = index
       const control = controls[index]
       if (control instanceof HTMLInputElement) {
+        cue('select')
         requestId.current++
         setLoadingDetails(false)
         setKeyboard(control.dataset.entry === 'profile' ? 'profile' : 'search')
       } else control.click()
       return
     }
+    const before = document.activeElement
     moveFocus(controls, command)
+    if (before !== document.activeElement) cue('move')
   })
 
   useEffect(() => {
@@ -989,11 +1238,11 @@ function App() {
       }
       const map: Record<string, ControllerCommand> = {
         ArrowUp: 'up', ArrowDown: 'down', ArrowLeft: 'left', ArrowRight: 'right',
-        Escape: 'back', Backspace: 'back',
+        Escape: 'back', Backspace: 'back', F2: 'menu',
       }
       if (!map[event.key]) return
       event.preventDefault()
-      if (input) focusControl(document.querySelector('.hub-nav-item.active'))
+      if (input) focusControl(document.querySelector('.hub-nav-item.active, .profile-button.active'))
       else if (!event.repeat || map[event.key] !== 'back') handleController(map[event.key])
     }
     window.addEventListener('keydown', keydown)
@@ -1009,7 +1258,7 @@ function App() {
    * Open game details.
    */
   async function openGame(
-    gameId: number
+    gameId: number, sourceId?: number, play = false
   ) {
     const id = ++requestId.current
     const origin = (document.activeElement as HTMLElement | null)?.dataset.origin
@@ -1026,7 +1275,12 @@ function App() {
       if (game) {
         returnControl.current = origin ? `[data-origin="${CSS.escape(origin)}"]` : null
         setIssue(null)
+        setStorageSource(sourceId)
+        setManaging(false)
         setSelectedGame(game)
+        if (play && game.sources.some(source => source.owned && source.install_state === 'installed')) {
+          void handlePlay(game.id)
+        }
       }
     } catch (error) {
       if (id !== requestId.current) return
@@ -1105,20 +1359,26 @@ function App() {
 
   async function confirmUninstallGame() {
     const game = selectedGameRef.current
-    const source = game?.sources.find(item => item.install_state === 'installed')
+    const source = game?.sources.find(item => item.install_state === 'installed' && (storageSource === undefined || item.source_id === storageSource))
     setShowUninstallConfirm(false)
     if (!game || !source || uninstallingGameId !== null) return
     setIssue(null)
+    setEaHandoff(false)
     setUninstallingGameId(game.id)
     setActionState('uninstalling')
     try {
       const result = await window.launcher.uninstallGame(game.id, source.source_id)
       if (!result.success) throw new Error(result.error)
-      await waitForRemoval(() => window.launcher.checkRemoval(game.id, source.source_id))
+      // Allow time to sign in and complete the EA client's own confirmation.
+      const check = () => window.launcher.checkRemoval(game.id, source.source_id)
+      setEaHandoff(Boolean(result.handedOff))
+      if (result.handedOff) await waitForRemoval(check, undefined, 120, 180000)
+      else await waitForRemoval(check)
       const [details, library] = await Promise.all([
         window.launcher.getGameDetails(game.id),
         window.launcher.getGames(),
       ])
+      if (selectedGameRef.current?.id === game.id) setStorageSource(undefined)
       setSelectedGame(current => current?.id === game.id ? details : current)
       setGames(library)
     } catch (error) {
@@ -1200,6 +1460,8 @@ function App() {
   /*
    * Open artwork picker.
    */
+  const [artworkError, setArtworkError] = useState('')
+
   async function openArtworkPicker() {
     const game =
       selectedGameRef.current
@@ -1210,12 +1472,18 @@ function App() {
 
     const id = ++artworkRequest.current
     setArtworkLoading(true)
+    setArtworkError('')
     setArtworkPickerOpen(true)
     try {
       const result: ArtworkResult = await window.launcher.getArtworkOptions(game.id)
       if (id === artworkRequest.current) setArtworkOptions(result.artwork ?? [])
-    } catch {
-      if (id === artworkRequest.current) setArtworkOptions([])
+    } catch (error) {
+      if (id === artworkRequest.current) {
+        setArtworkOptions([])
+        setArtworkError(/STEAMGRIDDB_API_KEY|SteamGridDB HTTP (401|403)/i.test(String(error))
+          ? 'Check the SteamGridDB API key and restart FinalForm.'
+          : 'Couldn’t load artwork. Close and reopen to retry.')
+      }
     } finally {
       if (id === artworkRequest.current) setArtworkLoading(false)
     }
@@ -1307,18 +1575,17 @@ function App() {
     .sort((left, right) =>
       String(right.last_played_at).localeCompare(String(left.last_played_at))
     )
-  const lastPlayedGame = lastPlayedGames[0] ?? null
   const featuredGame =
     [...games].sort((left, right) =>
       Number(Boolean(right.hero_image)) - Number(Boolean(left.hero_image))
     )[0] ?? null
-  const continueGames = lastPlayedGames.length > 0
-    ? lastPlayedGames.slice(0, 10)
-    : installedGames.length > 0
-      ? installedGames.slice(0, 10)
-      : games.slice(0, 10)
+  const continueGames = Array.from(new Map(
+    [...lastPlayedGames, ...installedGames, ...games].map(game => [game.id, game])
+  ).values()).slice(0, 16)
+  const spotlight = continueGames.find(game => game.id === homeId) ?? continueGames[0]
   const filteredGames = games
     .filter((game) => {
+      if (libraryFilter === 'favorites' && !favorites.includes(game.id)) return false
       if (libraryFilter === 'installed' && !game.installed) return false
       if (libraryFilter === 'not-installed' && game.installed) return false
       if (libraryFilter === 'steam' && !hasStore(game, 'steam')) return false
@@ -1340,30 +1607,37 @@ function App() {
     { id: 'media' as const, label: 'Media', icon: Tv },
     { id: 'social' as const, label: 'Social', icon: UsersRound },
     { id: 'downloads' as const, label: 'Downloads', icon: Download },
-    { id: 'account' as const, label: 'Account', icon: UserRound },
     { id: 'settings' as const, label: 'Settings', icon: Settings },
   ]
 
-  function renderSidebar() {
-    const providers = [
-      { store: 'steam', label: 'Steam', count: steamGames.length },
-      { store: 'epic', label: 'Epic Games', count: epicGames.length },
-      { store: 'ea', label: 'EA', count: eaGames.length },
-      { store: 'gog', label: 'GOG', count: gogGames.length },
-    ]
-
+  function renderTopbar() {
+    const preview = activeView === 'library'
+      ? filteredGames.find(game => game.id === focusId) ?? filteredGames[0] : null
     return (
-      <aside className="hub-sidebar">
-        <button
-          className="hub-brand"
-          data-controller-focus
-          onClick={() => navigateTo('home')}
-          aria-label="FinalForm home"
-        >
-          <span className="hub-brand-mark"><img src={logoMark} alt="" /></span>
-          <span>FinalForm</span>
-        </button>
-
+      <>
+        {(menu === 'startup' || menu === 'replay') && <Startup
+          replay={menu === 'replay'} controller={controllerLabel} connected={controllerReady}
+          profiles={profiles} message={hubIssue?.message || libraryMessage}
+          stores={<>{renderProviderCard('steam')}{renderProviderCard('epic')}{renderProviderCard('gog')}{renderProviderCard('ea')}</>}
+          finish={() => {
+            if (menu === 'replay') {
+              setMenu(null)
+              pendingFocus.current = '.replay-setup'
+            } else setMenu('players')
+          }} />}
+        {menu === 'quick' && <QuickPanel name={profileName} avatar={avatar} controller={controllerLabel}
+          close={dismissMenu} switchPlayer={() => showMenu('players')} settings={goSettings} />}
+        {menu === 'players' && <PlayerPicker model={profiles} cancel={dismissMenu}
+          add={() => setMenu('new')} select={id => { profiles.choose(id); startPlayer() }} />}
+        {menu === 'new' && <ControllerKeyboard field="profile" initial="" onClose={name => {
+          if (!name?.trim()) { setMenu('players'); return }
+          profiles.add(name.trim())
+          startPlayer()
+        }} />}
+        {keyboard && <ControllerKeyboard field={keyboard}
+          initial={keyboard === 'search' ? librarySearch : profileName} onClose={closeKeyboard} />}
+        <header className="hub-topbar">
+          <Brand />
         <nav className="hub-nav" aria-label="Main navigation">
           {navigationItems.map((item) => {
             const Icon = item.icon
@@ -1372,62 +1646,22 @@ function App() {
                 key={item.id}
                 className={activeView === item.id ? 'hub-nav-item active' : 'hub-nav-item'}
                 data-controller-focus
+                data-pad-down={activeView !== item.id ? undefined : selectedGame ? '.details-actions button:enabled'
+                  : item.id === 'home' ? '.featured-actions button' : item.id === 'library' ? '.filter-tab.active'
+                  : item.id === 'store' ? '.store-feature button' : item.id === 'settings' ? '.settings-tab.active'
+                  : item.id === 'media' ? '.jellyfin-actions button:enabled' : item.id === 'social' ? '.discord-actions button:enabled' : undefined}
                 aria-current={activeView === item.id ? 'page' : undefined}
                 onClick={() => navigateTo(item.id)}
               >
                 <Icon size={18} />
                 <span>{item.label}</span>
-                {item.id === 'downloads' && activeDownloads.length > 0 && (
+                {item.id === 'downloads' && (activeDownloads.length > 0 || installQueue.items.length > 0 || gameUpdates.length > 0) && (
                   <span className="nav-live-dot" />
                 )}
               </button>
             )
           })}
         </nav>
-
-        <div className="hub-sidebar-divider" />
-        <p className="sidebar-label">Connected libraries</p>
-        <div className="provider-nav">
-          {providers.map((provider) => (
-            <button
-              key={provider.store}
-              className="provider-nav-item"
-              data-controller-focus
-              onClick={() => {
-                setLibraryFilter(provider.store as LibraryFilter)
-                navigateTo('library')
-              }}
-            >
-              <span className={`provider-mark ${provider.store}`}>
-                <PlatformLogo store={provider.store as StoreId} />
-              </span>
-              <span>{provider.label}</span>
-              <span className="provider-count">{provider.count}</span>
-            </button>
-          ))}
-        </div>
-
-        <div className="hub-sidebar-spacer" />
-        <div className="sidebar-controller-hint">
-          <Gamepad2 size={16} />
-          <span role="status">{controllerLabel}</span>
-        </div>
-      </aside>
-    )
-  }
-
-  function renderTopbar() {
-    const viewTitle = navigationItems.find((item) => item.id === activeView)?.label ?? 'Library'
-
-    return (
-      <>
-        {keyboard && <ControllerKeyboard field={keyboard}
-          initial={keyboard === 'search' ? librarySearch : profileName} onClose={closeKeyboard} />}
-        <header className="hub-topbar">
-          <div className="topbar-heading">
-            <span className="topbar-kicker">FinalForm</span>
-            <h1>{viewTitle}</h1>
-          </div>
           <label className="global-search">
             <Search size={17} />
             <input
@@ -1444,15 +1678,17 @@ function App() {
               placeholder="Search your games"
               aria-label="Search your games"
             />
-            <kbd>{controllerReady ? 'Select' : '/'}</kbd>
+
           </label>
           <div className="topbar-actions">
+            <button className="icon-button" aria-label="Quick settings" title="Quick settings (F2)"
+              onClick={() => showMenu('quick')}><SlidersHorizontal size={18} /></button>
             <button
               className="icon-button"
               data-controller-focus
               title="Notifications"
               aria-label="Notifications"
-              onClick={() => setLibraryMessage('You are all caught up.')}
+              onClick={() => navigateTo('downloads')}
             ><Bell size={18} /></button>
             <button
               className="icon-button controller-status-button"
@@ -1465,17 +1701,22 @@ function App() {
                 navigateTo('settings')
               }}
             ><Gamepad2 size={18} /><span className="topbar-presence" /></button>
+            <ConsoleClock />
             <button
-              className="profile-button"
+              aria-label="Account"
+              aria-current={activeView === 'account' ? 'page' : undefined}
+              className={activeView === 'account' ? 'profile-button active' : 'profile-button'}
               data-controller-focus
               onClick={() => navigateTo('account')}
             >
-              <span className="profile-avatar"><UserRound size={17} /></span>
-              <span>{profileName || 'Player'}</span>
-              <ChevronDown size={14} />
+              <Portrait avatar={avatar} />
             </button>
           </div>
         </header>
+        <footer className="orbit-hints">
+          {preview && !selectedGame && <strong>{preview.title} · {preview.installed ? 'Installed' : 'Not installed'} · {preview.stores.split(',').filter(Boolean).map(storeLabel).join(' / ')}</strong>}
+          <span>Options  Quick settings</span><span>L1 / R1  Tabs</span><span>✕  Select</span><span>◯  Back</span>
+        </footer>
       </>
     )
   }
@@ -1582,10 +1823,10 @@ function App() {
     const installedSource =
       selectedGame.sources.find(
         (source) =>
-          source.install_state ===
-          'installed'
+          source.install_state === 'installed' && (storageSource === undefined || source.source_id === storageSource)
       )
 
+    const queued = installQueue.items.find(item => item.gameId === selectedGame.id)
     const gameTasks = activeDownloads.filter(task => task.game_id === selectedGame.id)
     const isInstalling = !installedSource && (gameTasks.length > 0 || startingInstalls.includes(selectedGame.id))
     const failedTask = downloadTasks.find(task => task.game_id === selectedGame.id && task.state === 'failed')
@@ -1601,8 +1842,7 @@ function App() {
 
     return (
       <div className={compactMode ? 'hub-layout compact-mode' : 'hub-layout'}>
-        {renderSidebar()}
-        <div className="hub-stage">
+        <div className="hub-stage orbit-details">
           {renderTopbar()}
           <main className="details hub-details">
         <button
@@ -1614,25 +1854,10 @@ function App() {
           ← Back
         </button>
 
-        <div
-          className="game-hero"
-          style={
-            selectedGame.hero_image
-              ? {
-                  backgroundImage:
-                    `url("${selectedGame.hero_image}")`,
-                }
-              : undefined
-          }
-        >
+        <Backdrop key={selectedGame.id} game={selectedGame} />
+        <div className="game-hero">
           <div className="game-hero-overlay">
             <div className="game-hero-content">
-              <div className="game-hero-cover">
-                {selectedGame.cover_image
-                  ? <img src={selectedGame.cover_image} alt={`${selectedGame.title} cover`} />
-                  : <span className="art-placeholder">{selectedGame.title}</span>}
-              </div>
-
               <div className="game-hero-main">
                 <h1>
                   {selectedGame.title}
@@ -1647,6 +1872,8 @@ function App() {
                         {storeLabel(store)}
                       </span>
                     ))}
+                  {storeUpdates.filter(u => u.id === selectedGame.id).map(u =>
+                    <span className="platform-pill" key={u.sourceId}>{storeLabel(u.store)} · {u.state}</span>)}
                   {installedSource && <span className="platform-pill ready"><CircleCheck size={13} /> Installed</span>}
                 </div>
 
@@ -1655,11 +1882,7 @@ function App() {
                     'No description available.'}
                 </p>
 
-                <dl className="game-stats">
-                  <div><dt>Last played</dt><dd>{formatLastPlayed(selectedGame.last_played_at)}</dd></div>
-                  <div><dt>Play time</dt><dd>{formatPlaytime(selectedGame.total_play_seconds)}</dd></div>
-                  <div><dt>Launches</dt><dd>{selectedGame.session_count}</dd></div>
-                </dl>
+
               </div>
             </div>
           </div>
@@ -1682,6 +1905,8 @@ function App() {
                 handlePlay(
                   selectedGame.id
                 )
+              } else if (queued) {
+                navigateTo('downloads')
               } else if (failedTask) {
                 void handleInstall(selectedGame.id, failedTask.source_id)
               } else {
@@ -1692,7 +1917,7 @@ function App() {
             {isInstalling
               ? 'Installing...'
               : !installedSource
-                ? failedTask ? `Retry ${storeLabel(failedTask.store)} install` : 'Install'
+                ? queued ? 'Queued · View downloads' : failedTask ? `Retry ${storeLabel(failedTask.store)} install` : 'Install'
                 : runtimeStatus ===
                     'launching'
                   ? 'Launching...'
@@ -1702,9 +1927,18 @@ function App() {
                     : 'Play'}
           </button>
 
+          {gameUpdates.filter(u => u.id === selectedGame.id).map(u =>
+            <span className="detail-patch" key={u.store === 'steam' ? u.appId : `source-${u.sourceId}`}>
+              {renderUpdateButton(u)}
+              {u.state === 'Updating' && transferLabel(u) && <small>{transferLabel(u)}</small>}
+            </span>)}
           {gameTasks.map(task => <InstallProgress key={task.source_id} task={task} />)}
           {isInstalling && downloadWarning && <p role="status">Checking download status again…</p>}
 
+          <button className="manage-game" aria-expanded={managing} onClick={() => setManaging(!managing)}>Manage game</button>
+          <button className="favorite-game" aria-label="Favorite" aria-pressed={favorites.includes(selectedGame.id)}
+            onClick={() => toggleFavorite(selectedGame.id)}><Heart size={21} /></button>
+          {managing && <>
           {installedSource &&
             runtimeStatus === 'stopped' && (
               <button
@@ -1731,10 +1965,11 @@ function App() {
           >
             Change Artwork
           </button>
+          </>}
         </div>
 
-        {isUninstalling && <p role="status">{installedSource?.store === 'ea'
-          ? 'Finish uninstalling in the EA app.' : 'Checking for removal…'}</p>}
+        {isUninstalling && <p role="status">{eaHandoff
+          ? 'In the EA app, open Library, select the game and choose Manage → Uninstall.' : 'Checking for removal…'}</p>}
         {recovery && !isInstalling && !isUninstalling && (
           <div className="recovery-card" role="alert">
             <TriangleAlert size={18} /><span>{recovery.message}</span>
@@ -1756,6 +1991,12 @@ function App() {
           </div>
         )}
 
+                <dl className="game-stats">
+                  <div><dt>Last played</dt><dd>{formatLastPlayed(selectedGame.last_played_at)}</dd></div>
+                  <div><dt>Play time</dt><dd>{formatPlaytime(selectedGame.total_play_seconds)}</dd></div>
+                  <div><dt>Launches</dt><dd>{selectedGame.session_count}</dd></div>
+                </dl>
+        {selectedGame.sources.some(source => source.store === "steam" && source.owned) && <Gallery key={selectedGame.id} gameId={selectedGame.id} />}
         <div className="details-body">
           <section className="details-card about-card">
             <h2>About this game</h2>
@@ -1827,8 +2068,9 @@ function App() {
                     Install {selectedGame.title}?
                   </h2>
                   <p>
-                    This will start the {preferredStoreName(selectedGame) === 'Legendary' ? 'Epic' : preferredStoreName(selectedGame)} installation for this game.
-                    You can keep the launcher open and watch progress here.
+                    {preferredStoreName(selectedGame) === 'EA app'
+                      ? 'When this install starts, select the game in EA Library and choose Download. The queue waits for completion.'
+                      : 'Install now or add this game to the queue in Downloads.'}
                   </p>
                 </div>
               </div>
@@ -1865,6 +2107,10 @@ function App() {
                 >
                   Install
                 </button>
+                <button className="secondary-button queue-add" onClick={() => {
+                  closeInstallConfirmation()
+                  void changeQueue('add', preferredInstallSource(selectedGame)?.source_id)
+                }}>Add to queue</button>
               </div>
             </div>
           </div>
@@ -1881,11 +2127,12 @@ function App() {
               <div className="artwork-picker-header">
                 <div>
                   <h2>
-                    Uninstall {selectedGame.title}?
+                    Uninstall {selectedGame.title}{installedSource ? ` (${storeLabel(installedSource.store)})` : ''}?
                   </h2>
                   <p>
-                    This will remove the game from this device.
-                    You will still own it in your Steam library.
+                    {installedSource?.store === 'ea'
+                      ? 'FinalForm will start EA’s uninstaller. If unavailable, finish removal in the EA app.'
+                      : 'This removes the game from this device. It stays in your store library.'}
                   </p>
                 </div>
               </div>
@@ -1963,8 +2210,7 @@ function App() {
               ) : artworkOptions.length ===
                 0 ? (
                 <div className="artwork-message">
-                  No alternate artwork
-                  found.
+                  {artworkError || 'No alternate artwork found.'}
                 </div>
               ) : (
                 <div className="artwork-grid">
@@ -2027,20 +2273,57 @@ function App() {
     )
   }
 
+  function renderUpdateButton(update: (typeof gameUpdates)[number]) {
+    const key = update.store === 'steam' ? update.appId : 'source-' + update.sourceId
+    const progress = 'progress' in update && update.progress ? ' ' + Math.floor(update.progress) + '%' : ''
+    const busy = requesting.includes(key) || update.state === 'Requested' || update.state === 'Updating'
+    const label = busy ? (update.state === 'Updating' ? 'Updating' + progress : 'Requested')
+      : update.store === 'ea' ? 'Open EA'
+      : ['Not started', 'Retry update'].includes(update.state) ? 'Retry update' : 'Update'
+    return (
+      <button className="quiet-action patch-action" data-store={update.store} data-controller-focus
+        aria-label={`${label} ${update.title} on ${storeLabel(update.store)}`} disabled={busy}
+        onClick={async () => {
+          setRequesting(old => [...old, key])
+          try {
+            const result = update.store === 'steam'
+              ? await window.launcher.updateSteamGame(update.appId)
+              : await window.launcher.updateStoreGame(update.sourceId)
+            if (!result.success) throw Error(result.reason)
+          } catch (error) {
+            const message = error instanceof Error && error.message === 'playing'
+              ? 'Close the running game before updating.'
+              : error instanceof Error && error.message === 'busy' ? 'Wait for the current update to finish.'
+              : error instanceof Error && error.message === 'changed' ? 'Update status changed. Check again in Downloads.'
+              : `Check your ${storeLabel(update.store)} connection and try again.`
+            if (selectedGameRef.current?.id === update.id) setIssue({ gameId: update.id, message })
+            else setHubIssue({ message })
+          } finally {
+            setRequesting(old => old.filter(id => id !== key))
+            refreshUpdates(n => n + 1)
+            if (update.store !== 'steam') void checkStoreUpdates()
+          }
+        }}>{label}</button>
+    )
+  }
+
   function renderGameCard(game: Game, compact = false, section = 'grid') {
+    const hasUpdate = gameUpdates.some(update => update.id === game.id)
     return (
       <button
         key={game.id}
         className={compact ? 'hub-game-card compact' : 'hub-game-card'}
         data-origin={`${section}-${game.id}`}
         data-controller-focus
+        data-pad-up={activeView === 'home' ? '.featured-actions button' : undefined}
+        data-preview={activeView === 'home' && spotlight?.id === game.id}
+        onFocus={() => activeView === 'home' ? setHomeId(game.id) : setFocusId(game.id)}
+        onPointerEnter={() => activeView === 'home' ? setHomeId(game.id) : setFocusId(game.id)}
         onClick={() => openGame(game.id)}
-        aria-label={`Open ${game.title}`}
+        aria-label={`Open ${game.title}${hasUpdate ? ', update pending' : ''}`}
       >
         <span className="hub-game-art">
-          {game.cover_image
-            ? <img src={game.cover_image} alt={`${game.title} cover`} loading="lazy" />
-            : <span className="art-placeholder">{game.title}</span>}
+          <Cover game={game} />
           <span className="game-platform-badges" aria-label={`Available on ${game.stores}`}>
             {game.stores.split(',').filter(Boolean).map((store) => (
               <span className={`game-platform-badge ${store}`} key={store} title={storeLabel(store)}>
@@ -2058,6 +2341,7 @@ function App() {
               <TriangleAlert size={14} />
             </span>
           )}
+          {hasUpdate && <span className="patch-badge">Update</span>}
           <span className={game.installed ? 'game-state installed' : 'game-state'}>
             {game.installed ? <CircleCheck size={14} /> : <ArrowDownToLine size={14} />}
           </span>
@@ -2111,22 +2395,24 @@ function App() {
           </div>
           <p>{game.description || 'Ready when you are.'}</p>
           <div className="featured-actions">
-            <button className="primary-action" data-origin="hero-action" data-controller-focus onClick={() => openGame(game.id)}>
+            <button className="primary-action" data-origin="hero-action" data-pad-left=".hub-nav-item.active"
+              data-pad-up=".store-intro button" data-pad-right={showStoreCallToAction ? '.featured-actions .quiet-action' : '.featured-open'} data-controller-focus onClick={() => openGame(game.id)}>
               {game.installed ? <Play size={17} fill="currentColor" /> : <ArrowDownToLine size={17} />}
               {game.installed ? 'Play' : 'View game'}
             </button>
             {showStoreCallToAction && (
-              <button className="quiet-action" data-controller-focus onClick={() => navigateTo('store')}>
+              <button className="quiet-action" data-pad-right=".featured-open" data-controller-focus onClick={() => navigateTo('store')}>
                 <Store size={17} /> Explore stores
               </button>
             )}
           </div>
         </div>
         <button
-          className="featured-open" data-origin="hero-open"
+          className="featured-open" data-origin="hero-open" data-pad-up=".store-intro button"
+          data-pad-left=".featured-actions button:last-child"
           data-controller-focus
           onClick={() => openGame(game.id)}
-          aria-label={`View ${game.title}`}
+          aria-label={`Game info for ${game.title}`}
         ><ChevronRight size={22} /></button>
       </section>
     )
@@ -2155,6 +2441,7 @@ function App() {
     const filters: { id: LibraryFilter; label: string; count: number }[] = [
       { id: 'all', label: 'All games', count: games.length },
       { id: 'installed', label: 'Installed', count: installedGames.length },
+      { id: 'favorites', label: 'Favorites', count: games.filter(game => favorites.includes(game.id)).length },
       { id: 'not-installed', label: 'Not installed', count: games.length - installedGames.length },
       { id: 'steam', label: 'Steam', count: steamGames.length },
       { id: 'epic', label: 'Epic Games', count: epicGames.length },
@@ -2194,7 +2481,7 @@ function App() {
     return (
       <section className="hub-section library-all-section">
         <div className="section-heading all-games-heading">
-          <h2>All games <span className="section-total">{filteredGames.length}</span></h2>
+          <h2>Game library <span className="section-total">{filteredGames.length}</span></h2>
           {librarySearch && <button className="text-action" data-controller-focus onClick={() => setLibrarySearch('')}>Clear search</button>}
         </div>
         {renderLibraryToolbar()}
@@ -2245,7 +2532,7 @@ function App() {
           : 'Set up Steam Web API credentials to sync ownership.')
     const isSyncing = isGog ? syncingGog : isEa ? syncingEa : isEpic ? syncingEpic : syncingSteam
     return (
-      <article className="service-card" key={store}>
+      <article className="service-card" key={store} data-provider={store}>
         <div className={`service-logo ${store}`}>
           <PlatformLogo store={store} />
         </div>
@@ -2344,20 +2631,58 @@ function App() {
     )
   }
 
+  function downloadArt(id: number, fallback?: string | null) {
+    const game = games.find(item => item.id === id)
+    const src = game?.hero_image || game?.cover_image || fallback
+    return <div className="download-task-art">{src ? <img src={src} alt="" /> : <Gamepad2 />}</div>
+  }
+
   function renderMediaView() {
     return (
       <>
-        <section className="store-intro media-intro">
-          <div>
-            <span className="eyebrow"><Tv size={14} /> Media</span>
-            <h2>Watch and listen</h2>
-            <p>Open each service in its own fullscreen app window.</p>
+        <h1 className="destination-title">Media</h1>
+        <section className="jellyfin-panel">
+          <h2>Discover Jellyfin</h2>
+          <p>Stream movies, shows and music from your server.</p>
+          <div className="jellyfin-actions">
+            {jellyfinPlayerStatus?.installed ? (
+              <button
+                className="service-action"
+                data-controller-focus
+                onClick={async () => {
+                  try {
+                    const result = await window.launcher.openJellyfin()
+                    setMediaMessage(result.player === 'flatpak' ? 'Opened Jellyfin Desktop.' : 'Opened Jellyfin Media Player.')
+                  } catch (error) {
+                    setMediaMessage(error instanceof Error ? error.message : 'Could not open Jellyfin Desktop.')
+                  }
+                }}
+              ><Play size={15} />Open Jellyfin</button>
+            ) : (
+              <button
+                className="service-action"
+                data-controller-focus
+                disabled={jellyfinInstallBusy || jellyfinPlayerStatus === null}
+                onClick={async () => {
+                  setJellyfinInstallBusy(true)
+                  setMediaMessage('Preparing Jellyfin Desktop installation…')
+                  try {
+                    await window.launcher.installJellyfinDesktop()
+                    setJellyfinPlayerStatus(await window.launcher.getJellyfinPlayerStatus())
+                    setMediaMessage('Jellyfin Desktop installed.')
+                  } catch (error) {
+                    setMediaMessage(error instanceof Error ? error.message : 'Could not install Jellyfin Desktop.')
+                  } finally {
+                    setJellyfinInstallBusy(false)
+                  }
+                }}
+              ><Download size={15} />{jellyfinInstallBusy ? 'Installing…' : 'Install Jellyfin Desktop'}</button>
+            )}
           </div>
         </section>
         <section className="hub-section media-services-section">
           <div className="section-heading">
-            <h2>Streaming services</h2>
-            <span>Fullscreen apps</span>
+            <h2>Streaming apps</h2>
           </div>
           <div className="media-service-grid">
             {streamingServices.map((service) => (
@@ -2399,48 +2724,6 @@ function App() {
             ))}
           </div>
         </section>
-        <section className="jellyfin-panel">
-          <div className="jellyfin-heading">
-            <span className="jellyfin-mark"><Film size={20} /></span>
-            <div><h2>Jellyfin</h2><p>{jellyfinPlayerStatus?.installed ? 'Jellyfin Desktop installed' : 'Native desktop app'}</p></div>
-          </div>
-          <p className="jellyfin-description">Choose or connect to your server in Jellyfin Desktop.</p>
-          <div className="jellyfin-actions">
-            {jellyfinPlayerStatus?.installed ? (
-              <button
-                className="service-action"
-                data-controller-focus
-                onClick={async () => {
-                  try {
-                    const result = await window.launcher.openJellyfin()
-                    setMediaMessage(result.player === 'flatpak' ? 'Opened Jellyfin Desktop.' : 'Opened Jellyfin Media Player.')
-                  } catch (error) {
-                    setMediaMessage(error instanceof Error ? error.message : 'Could not open Jellyfin Desktop.')
-                  }
-                }}
-              ><Play size={15} />Open Jellyfin</button>
-            ) : (
-              <button
-                className="service-action"
-                data-controller-focus
-                disabled={jellyfinInstallBusy || jellyfinPlayerStatus === null}
-                onClick={async () => {
-                  setJellyfinInstallBusy(true)
-                  setMediaMessage('Preparing Jellyfin Desktop installation…')
-                  try {
-                    await window.launcher.installJellyfinDesktop()
-                    setJellyfinPlayerStatus(await window.launcher.getJellyfinPlayerStatus())
-                    setMediaMessage('Jellyfin Desktop installed.')
-                  } catch (error) {
-                    setMediaMessage(error instanceof Error ? error.message : 'Could not install Jellyfin Desktop.')
-                  } finally {
-                    setJellyfinInstallBusy(false)
-                  }
-                }}
-              ><Download size={15} />{jellyfinInstallBusy ? 'Installing…' : 'Install Jellyfin Desktop'}</button>
-            )}
-          </div>
-        </section>
         {mediaMessage && <p className="media-message" role="status">{mediaMessage}</p>}
       </>
     )
@@ -2449,13 +2732,27 @@ function App() {
   function renderSocialView() {
     return (
       <>
-        <section className="store-intro media-intro">
-          <div>
-            <span className="eyebrow"><UsersRound size={14} /> Social</span>
-            <h2>Friends and voice</h2>
-            <p>Use Discord’s desktop app for messages and voice while your games run.</p>
-          </div>
+        <h1 className="destination-title">Social</h1>
+        <div className="social-columns">
+        <section className="social-activity">
+          <h2>Recently played</h2>
+          {!lastPlayedGames.length && <p>Your recent games will appear here after you play.</p>}
+          {lastPlayedGames.slice(0, 4).map(game => (
+            <button key={game.id} data-controller-focus data-origin={'social-' + game.id}
+              onClick={() => openGame(game.id)}>
+              <Cover game={game} />
+              <span>{game.title}<small>{formatLastPlayed(game.last_played_at)}</small></span>
+              <ChevronRight />
+            </button>
+          ))}
         </section>
+        <div className="social-card">
+          {spotlight && <Backdrop key={spotlight.id} game={spotlight} />}
+          <div className="social-profile">
+            <Portrait avatar={avatar} />
+            <strong>{profileName || 'Player'}</strong>
+            <button className="quiet-action" data-controller-focus onClick={() => navigateTo('account')}>View profile</button>
+          </div>
         <section className="discord-panel">
           <div className="discord-heading">
             <span className="discord-mark"><UsersRound size={20} /></span>
@@ -2499,9 +2796,52 @@ function App() {
           </div>
           <p className="discord-note">Discord manages your sign-in, friends, and voice session. It stays open when FinalForm launches a game.</p>
         </section>
+        </div>
+        </div>
         {socialMessage && <p className="media-message" role="status">{socialMessage}</p>}
       </>
     )
+  }
+
+  function renderIdentity() {
+    return <>
+      <div className="identity-header">
+        <Portrait avatar={avatar} />
+        <div><h2>{profileName || 'Player'}</h2><small>{avatar < 0 ? 'Guest session' : 'Local profile'}</small></div>
+        {avatar >= 0 && <button className="quiet-action edit-player" aria-expanded={editing}
+          onClick={() => {
+            if (!editing) pendingFocus.current = '[data-entry="profile"]'
+            setEditing(!editing)
+          }}>{editing ? 'Done' : 'Edit profile'}</button>}
+      </div>
+      {editing && avatar >= 0 && <div className="edit-identity">
+        <label className="form-field"><span>Display name</span><input data-entry="profile" value={profileName}
+          maxLength={32} onChange={event => profiles.change({ name: event.target.value })}
+          onBlur={() => { if (!profileName.trim()) profiles.change({ name: 'Player' }) }} /></label>
+        {['Explorer', 'Pilot', 'Astronaut', 'Fox'].map((label, index) =>
+          <button key={label} aria-label={label} aria-pressed={avatar === index}
+            onClick={() => profiles.change({ avatar: index })}><Portrait avatar={index} /></button>)}
+      </div>}
+      {profiles.error && <p role="alert">Couldn’t save profiles on this device.</p>}
+      <h3>Linked accounts</h3>
+      <div className="linked-stores">
+        {(['steam', 'epic', 'gog', 'ea'] as const).map(store => {
+          const status = providerSyncStatuses[store]
+          const connected = status?.connected ?? (store === 'epic' && epicConnected)
+          return <button key={store} onClick={() => {
+            goSettings('services')
+            pendingFocus.current = '[data-provider="' + store + '"] button:enabled'
+          }}>
+            <PlatformLogo store={store} />{storeLabel(store)}
+            <span>{status?.syncState === 'error' ? 'Needs attention' : connected
+              ? <><CircleCheck size={16} /> Connected</> : 'Link account'}</span>
+            <ChevronRight />
+          </button>
+        })}
+      </div>
+      <p>Store sign-ins, games and play history are shared on this console.</p>
+      <button className="quiet-action switch-player" onClick={() => showMenu('players')}><UsersRound size={18} />Switch profile</button>
+    </>
   }
 
   function renderSettingsView() {
@@ -2511,22 +2851,27 @@ function App() {
       { id: 'controller', label: 'Controller', icon: Gamepad2 },
       { id: 'interface', label: 'Interface', icon: Monitor },
       { id: 'downloads', label: 'Downloads', icon: Download },
+      { id: 'storage', label: 'Storage', icon: HardDrive },
       { id: 'game', label: 'Game settings', icon: SlidersHorizontal },
-      { id: 'system', label: 'System', icon: HardDrive },
+      { id: 'system', label: 'System', icon: Settings },
     ]
     const activeTab = tabs.find((tab) => tab.id === settingsTab) ?? tabs[0]
     const ActiveIcon = activeTab.icon
 
     return (
       <div className="settings-view">
-        <div className="settings-tabs" role="tablist" aria-label="Settings sections">
+        <div className="settings-sidebar">
+        <h1 className="destination-title">Settings</h1>
+        <div className="settings-tabs" aria-orientation="vertical" role="tablist" aria-label="Settings sections">
           {tabs.map((tab) => {
             const Icon = tab.icon
             return (
               <button
                 key={tab.id}
                 role="tab"
+                aria-label={tab.label}
                 aria-selected={settingsTab === tab.id}
+                data-pad-right={settingsTab === tab.id ? '.settings-content :is(button:enabled,input:enabled)' : undefined}
                 className={settingsTab === tab.id ? 'settings-tab active' : 'settings-tab'}
                 data-controller-focus
                 onClick={() => setSettingsTab(tab.id)}
@@ -2534,17 +2879,14 @@ function App() {
             )
           })}
         </div>
-        <section className="settings-content">
+        </div>
+        <section className="settings-content" key={settingsTab}>
           <div className="settings-title-row">
             <div><span className="eyebrow">Preferences</span><h2><ActiveIcon size={21} />{activeTab.label}</h2></div>
           </div>
           {settingsTab === 'account' && (
             <div className="settings-panel account-panel">
-              <div className="profile-summary">
-                <span className="large-avatar"><UserRound size={27} /></span>
-                <div><h3>{profileName || 'Player'}</h3><p>Local FinalForm profile</p></div>
-              </div>
-              <label className="form-field"><span>Display name</span><input data-entry="profile" value={profileName} maxLength={32} onChange={(event) => setProfileName(event.target.value)} /></label>
+              {renderIdentity()}
               <div className="account-numbers"><div><strong>{games.length}</strong><span>Games</span></div><div><strong>{installedGames.length}</strong><span>Installed</span></div><div><strong>{steamGames.length + epicGames.length + eaGames.length + gogGames.length}</strong><span>Store entries</span></div></div>
               <div className="account-link-section">
                 <div className="account-link-heading">
@@ -2626,7 +2968,7 @@ function App() {
               <div className="setting-row">
                 <span className="setting-icon"><Gamepad2 size={18} /></span>
                 <div><strong>Controller navigation</strong>
-                  <p>{controllerReady ? 'D-pad moves · Select opens or types · Back returns · Secondary cycles controls · Menu opens Settings.'
+                  <p>{controllerReady ? 'L1 / R1 switch tabs · D-pad moves · Select opens or types · Back returns · Secondary cycles controls · Options opens Quick settings or returns from another app.'
                     : controllerStatus === 'denied' ? 'Check joystick permissions for your Linux user. Retrying automatically.'
                     : controllerStatus === 'unsupported' ? 'No matching button layout. Connect a supported DualSense controller.'
                     : 'Connect a controller to resume navigation. FinalForm checks automatically.'}</p>
@@ -2635,19 +2977,209 @@ function App() {
                   {controllerReady && <CircleCheck size={14} />}{controllerLabel}
                 </span>
               </div>
+              <div className="setting-row"><span className="setting-icon"><Keyboard size={18} /></span><div><strong>External app controls</strong><p>Mouse mode starts when you open an external app. Press Create to toggle it. Left stick moves, right stick scrolls, ✕ clicks, ○ escapes. D-pad tabs between controls, R1 presses Enter and △ opens the keyboard. Options returns to FinalForm.</p></div></div>
               <div className="setting-row"><span className="setting-icon"><Keyboard size={18} /></span><div><strong>Keyboard navigation</strong><p>Arrow keys move focus; Enter selects; Escape goes back.</p></div><span className="enabled-pill"><CircleCheck size={14} /> Enabled</span></div>
             </div>
           )}
           {settingsTab === 'interface' && (
             <div className="settings-panel">
-              <div className="setting-row"><span className="setting-icon"><Grid2X2 size={18} /></span><div><strong>Compact library</strong><p>Reduce card spacing to show more games at once.</p></div><button className={compactMode ? 'toggle-switch on' : 'toggle-switch'} role="switch" aria-checked={compactMode} data-controller-focus onClick={() => setCompactMode(!compactMode)}><span /></button></div>
+              <div className="setting-row"><span className="setting-icon"><Grid2X2 size={18} /></span><div><strong>Compact library</strong><p>Use smaller cards in game rows and grids.</p></div><button className={compactMode ? 'toggle-switch on' : 'toggle-switch'} role="switch" aria-label="Compact library" data-pad-up=".settings-tab.active" data-pad-left=".settings-tab.active" aria-checked={compactMode} data-controller-focus onClick={() => profiles.change({ compact: !compactMode })}><span /></button></div>
+              <div className="setting-row">
+                <span className="setting-icon"><Volume2 size={18} /></span>
+                <div><strong>Interface sounds</strong><p>Startup, navigation and typing sounds for this console.</p></div>
+                <button className="quiet-action" data-sound-level data-pad-left=".settings-tab.active"
+                  aria-label={'Interface sounds, ' + levelLabels[feedback.sound]} onClick={feedback.cycleSound}>
+                  {levelLabels[feedback.sound]}
+                </button>
+              </div>
+              <div className="setting-row">
+                <span className="setting-icon"><Monitor size={18} /></span>
+                <div><strong>Reduce motion</strong><p>Skip transitions and shorten the startup animation.</p></div>
+                <button className={feedback.reduced ? 'toggle-switch on' : 'toggle-switch'} role="switch"
+                  aria-label="Reduce motion" aria-checked={feedback.reduced} data-pad-left=".settings-tab.active"
+                  onClick={feedback.toggleMotion}><span /></button>
+              </div>
               <div className="setting-row"><span className="setting-icon"><Monitor size={18} /></span><div><strong>Display mode</strong><p>Designed for desktop and TV-sized displays.</p></div><span className="setting-value">Automatic</span></div>
             </div>
           )}
           {settingsTab === 'downloads' && (
             <div className="settings-panel">
-              <div className="setting-row"><span className="setting-icon"><HardDrive size={18} /></span><div><strong>Install location</strong><p>Epic installs use Legendary’s configured game directory.</p></div><span className="setting-value">Provider managed</span></div>
+              <div className="setting-row">
+                <span className="setting-icon"><RefreshCw size={18} /></span>
+                <div><strong>Automatic game updates</strong>
+                  <p>While idle, update Steam (including paused patches), Epic and GOG games. Open EA once per pending update. Enable automatic updates in EA too.</p>
+                </div>
+                <button role="switch" aria-label="Automatic game updates" aria-checked={autoGames}
+                  className={autoGames ? 'toggle-switch on' : 'toggle-switch'} data-controller-focus
+                  data-pad-up=".settings-tab.active" aria-disabled={savingUpdates}
+                  onClick={async () => {
+                    if (savingUpdates) return
+                    setSavingUpdates(true)
+                    try {
+                      setAutoGames(await window.launcher.setAutomaticUpdates(!autoGames))
+                      refreshUpdates(n => n + 1)
+                    } catch { setHubIssue({ message: 'Couldn’t save automatic updates. Try again.' }) }
+                    finally { setSavingUpdates(false) }
+                  }}><span /></button>
+              </div>
+              <div className="setting-row">
+                <span className="setting-icon"><Clock3 size={18} /></span>
+                <div><strong>Automatic update hours</strong>
+                  <p>Daily in console time. Manual updates are always available. Active transfers continue after the window closes.</p>
+                </div>
+                <button className="quiet-action" data-controller-focus data-update="window"
+                  aria-label={`Automatic update hours, ${policy?.label ?? 'Unavailable'}`} aria-disabled={savingUpdates}
+                  onClick={() => cycleUpdateSetting('window')}>{policy?.label ?? 'Unavailable'} <ChevronRight size={15} /></button>
+              </div>
+              <div className="setting-row">
+                <span className="setting-icon"><ArrowDownToLine size={18} /></span>
+                <div><strong>Reduce parallel downloads</strong>
+                  <p>Use one download worker for new Epic and GOG updates. Steam and EA control their own speeds.</p>
+                </div>
+                <button className={policy?.reduced ? 'toggle-switch on' : 'toggle-switch'} role="switch"
+                  data-controller-focus data-update="reduced" aria-label="Reduce parallel downloads"
+                  aria-checked={Boolean(policy?.reduced)} aria-disabled={savingUpdates}
+                  onClick={() => cycleUpdateSetting('reduced')}><span /></button>
+              </div>
+              <div className="setting-row"><span className="setting-icon"><HardDrive size={18} /></span><div><strong>Install location</strong><p>Choose where new games are installed.</p></div><button className="quiet-action" data-controller-focus onClick={() => { setSettingsTab('storage'); pendingFocus.current = '.storage-refresh' }}>Storage</button></div>
               <div className="setting-row"><span className="setting-icon"><ArrowDownToLine size={18} /></span><div><strong>Active downloads</strong><p>{activeDownloads.length ? `${activeDownloads.length} active` : 'No active downloads.'}</p></div><button className="quiet-action" data-controller-focus onClick={() => navigateTo('downloads')}>View downloads <ChevronRight size={15} /></button></div>
+            </div>
+          )}
+          {settingsTab === 'storage' && (
+            <div className="settings-panel storage-panel">
+              <div className="setting-row">
+                <span className="setting-icon"><HardDrive size={18} /></span>
+                <div aria-live="polite"><strong>Device storage</strong>
+                  <p>{storageStatus === 'failed' ? 'Storage check failed. Refresh to try again.'
+                    : storageStatus === 'loading' ? 'Checking game folders…'
+                    : 'Sizes cover installed game folders. Select a game to manage it.'}</p>
+                </div>
+                <button className="quiet-action storage-refresh" data-controller-focus data-pad-up=".settings-tab.active"
+                  aria-disabled={storageBusy || storageStatus === 'loading'} onClick={() => !storageBusy && storageStatus !== 'loading' && refreshStorage(n => n + 1)}>
+                  <RefreshCw size={15} /> Refresh</button>
+              </div>
+              {storageNotice && <p role="status">{storageNotice}</p>}
+              {storage && storageStatus !== 'failed' && <>
+                {storage.drives.map(d => (
+                  <div className="storage-drive" key={d.mount}>
+                    <strong>{d.mount === storage.primary ? 'Home drive' : d.mount}</strong>
+                    <span>{formatBytes(d.available)} available</span>
+                    <meter min={0} max={d.total || 1} value={d.used} aria-label={`Used space on ${d.mount}`} />
+                    <small>{formatBytes(d.used)} used of {formatBytes(d.total)} · Available space excludes system reserves</small>
+                  </div>
+                ))}
+                <h3>Install locations</h3>
+                <div className="setting-row">
+                  <span className="setting-icon"><Download size={18} /></span>
+                  <div><strong>Default install library</strong><p>New Epic and GOG games only. Select to cycle through available locations.</p></div>
+                  <button className="quiet-action library-default" data-controller-focus aria-disabled={storageBusy}
+                    onClick={() => storageAction(async () => {
+                      const next = (storage.locations.findIndex(l => l.id === storage.defaultId) + 1) % storage.locations.length
+                      const settings = await window.launcher.setDefaultLibrary(storage.locations[next].id)
+                      setStorage(old => old && { ...old, ...settings })
+                      return 'Default saved. Existing games stay in place.'
+                    })}>{storage.locations.find(l => l.id === storage.defaultId)?.label ?? 'Drive offline'} <ChevronRight size={15} /></button>
+                </div>
+                {(['steam', 'ea'] as const).map(store => {
+                  const isSteam = store === 'steam'
+                  const candidates = storage.locations.filter(l => l.id.startsWith('/') &&
+                    !storage.steamLocations.some(v => v.id.startsWith('steam:' + l.id + '/')))
+                  const options = isSteam ? [{ id: 'auto', label: 'Steam preference' }, ...storage.steamLocations,
+                    ...candidates.map(l => ({ id: 'add:' + l.id, label: 'Add ' + l.label }))] : storage.locations
+                  const saved = isSteam ? storage.steamDefault : storage.eaDefault
+                  const pending = libraryChoice?.store === store
+                  const chosen = pending ? libraryChoice.id : saved
+                  return <div key={store}>
+                    <div className="setting-row">
+                      <span className="setting-icon"><HardDrive size={18} /></span>
+                      <div><strong>{storeLabel(store)} install location</strong>
+                        <p>{isSteam ? 'Select a library or add a mounted drive for new installs.'
+                          : 'Experimental. Exit EA first. Redirects the EA Games folder for new downloads. Keep the drive connected.'}</p>
+                      </div>
+                      <button className="quiet-action library-default" data-store-library={store} data-controller-focus
+                        onClick={() => {
+                          if (storageBusy) return
+                          const next = options[(options.findIndex(l => l.id === chosen) + 1) % options.length]
+                          setLibraryChoice(next.id === saved ? null : { store, id: next.id })
+                        }}>{options.find(l => l.id === chosen)?.label ?? 'Drive offline'} <ChevronRight size={15}/></button>
+                    </div>
+                    {pending && <div className="storage-confirm">
+                      <strong>Use {options.find(l => l.id === chosen)?.label} for {storeLabel(store)}? Existing games stay on their drives.</strong>
+                      <button className="quiet-action" data-controller-focus onClick={() => !storageBusy && setLibraryChoice(null)}>Cancel</button>
+                      <button className="quiet-action" data-controller-focus onClick={() => storageAction(async () => {
+                        try {
+                          const settings = await window.launcher.setStoreLibrary(store, chosen)
+                          setStorage(old => old && { ...old, ...settings })
+                          setLibraryChoice(null)
+                          refreshStorage(n => n + 1)
+                          return `${storeLabel(store)} location saved.`
+                        } catch { return isSteam ? 'Steam could not confirm the library. Finish downloads, refresh or add the drive in Steam Storage.'
+                          : 'Close games and the EA app, finish downloads and check the drive before retrying.' }
+                      })}>Save location</button>
+                    </div>}
+                  </div>
+                })}
+                <div className="setting-row">
+                  <span className="setting-icon"><ExternalLink size={18} /></span>
+                  <div><strong>Store tools</strong><p>Add a Steam library or check downloads in the client.</p></div>
+                  {(['Steam', 'EA'] as const).map(store => <button key={store} className="quiet-action" data-controller-focus
+                    onClick={() => storageAction(async () => {
+                      const result = await (store === 'Steam' ? window.launcher.openSteamSettings() : window.launcher.openEaApp())
+                      return result.success ? '' : `Couldn’t open ${store}.`
+                    })}>Open {store}</button>)}
+                </div>
+                <h3>Installed games ({storage.games.length})</h3>
+                {storage.games.map(game => {
+                  const targets = (game.store === 'steam' ? storage.steamLocations : storage.locations).filter(l => l.id !== game.libraryId)
+                  const target = moveChoice?.sourceId === game.sourceId && targets.find(l => l.id === moveChoice.target)
+                  return <div key={game.sourceId}>
+                  <div className="storage-line">
+                  <button key={game.sourceId} className="storage-game" data-controller-focus
+                    data-origin={`storage-${game.sourceId}`}
+                    onClick={() => openGame(game.id, game.sourceId)}>
+                    <strong>{game.title}</strong>
+                    <span>{storeLabel(game.store)}{storage.drives.length > 1 && game.mount && ` · ${game.mount}`}</span>
+                    <b>{game.bytes === null ? 'Size unavailable' : formatBytes(game.bytes)}</b>
+                    <ChevronRight size={16} />
+                  </button>
+                  {game.needsVerification && <button className="quiet-action storage-verify" data-controller-focus
+                    aria-disabled={storageBusy} aria-label={`Verify files for ${game.title} in Steam`}
+                    onClick={() => storageAction(async () => {
+                      const result = await window.launcher.verifySteamFiles(game.sourceId)
+                      refreshStorage(n => n + 1)
+                      return result.success ? 'Verification requested. Refresh Storage after Steam finishes.' : result.error || 'Could not start verification.'
+                    })}>Verify files</button>}
+                  {!game.needsVerification && game.libraryId && targets.length > 0 && <button className="quiet-action storage-move" data-controller-focus
+                    aria-label={`Move ${game.title}`} aria-disabled={storageBusy}
+                    onClick={() => {
+                      if (storageBusy) return
+                      setStorageNotice('')
+                      setMoveChoice(target ? null : { sourceId: game.sourceId, target: targets[0].id })
+                    }}>Move</button>}
+                  </div>
+                  {game.needsVerification && <p role="status">Steam reports missing or damaged files. Verification may replace modified files.</p>}
+                  {target && !game.needsVerification && <div className="storage-confirm">
+                    <strong>{storageBusy ? 'Moving and verifying' : 'Move'} {game.title} to {target.label}?</strong>
+                    {game.store === 'steam' && <span>Keep Steam and FinalForm open. If Steam reports missing files, it will verify and repair the game. This can replace modified files.</span>}
+                    {game.store === 'ea' && <span>Experimental. Exit EA before moving and keep both libraries connected.</span>}
+                    {targets.length > 1 && <button className="quiet-action" data-controller-focus onClick={() => {
+                      if (!storageBusy) setMoveChoice({ sourceId: game.sourceId, target: targets[(targets.indexOf(target)+1) % targets.length].id })
+                    }}>Change destination</button>}
+                    <button className="quiet-action" data-controller-focus onClick={() => { if (!storageBusy) setMoveChoice(null) }}>Cancel</button>
+                    <button className="quiet-action" data-controller-focus aria-disabled={storageBusy}
+                      onClick={() => storageAction(async () => {
+                        const result = await window.launcher.moveGame(game.sourceId, target.id)
+                        setMoveChoice(null)
+                        refreshStorage(n => n + 1)
+                        if (result.verified) return `Moved ${game.title} to ${target.label}. Steam verified the files.`
+                        if (result.verificationPending) return `Moved ${game.title}. Steam has not confirmed verification. Check Steam downloads and refresh Storage.`
+                        if (result.needsVerification) return `Moved ${game.title}. Steam requires a file check. Select Verify files.`
+                        return result.success ? `Moved ${game.title} to ${target.label}.` : result.error || 'Move failed.'
+                      })}>Confirm move</button>
+                  </div>}
+                  </div>
+                })}
+              </>}
             </div>
           )}
           {settingsTab === 'game' && (
@@ -2657,6 +3189,12 @@ function App() {
           )}
           {settingsTab === 'system' && (
             <div className="settings-panel">
+              <div className="setting-row">
+                <span className="setting-icon"><Play size={18} /></span>
+                <div><strong>First-time setup</strong><p>Replay the startup animation and review your setup.</p></div>
+                <button className="quiet-action replay-setup" data-controller-focus
+                  onClick={() => setMenu('replay')}>Replay setup</button>
+              </div>
               <div className="setting-row tailscale-setting-row">
                 <span className="setting-icon"><Network size={18} /></span>
                 <div>
@@ -2706,44 +3244,122 @@ function App() {
     )
   }
 
+  function renderTasks(title: string, tasks: typeof downloadTasks) {
+    if (!tasks.length) return null
+    return (
+      <section className="download-task-list" aria-label={title}>
+        <div className="section-heading"><h2>{title}</h2><span>{tasks.length} tasks</span></div>
+        {tasks.map((task) => {
+          const active = isActiveDownload(task)
+          const failed = task.state === 'failed'
+          const cancelled = task.state === 'cancelled'
+          const failure = failed ? recoveryFor(task.error, 'install') : null
+
+          return (
+            <article className={`download-task ${failed ? 'failed' : ''} ${cancelled ? 'cancelled' : ''}`} key={task.source_id}>
+              {downloadArt(task.game_id, task.cover_image)}
+              <div className="download-task-main">
+                <div className="download-task-title-row">
+                  <strong>{task.title}</strong>
+                  <span className={`download-state ${failed ? 'failed' : cancelled ? 'cancelled' : active ? 'active' : 'complete'}`}>
+                    {failed ? 'Failed' : cancelled ? 'Cancelled' : task.unavailable ? 'Rechecking' : active ? 'In progress' : 'Installed'}
+                  </span>
+                </div>
+                {active ? <InstallProgress task={task} /> : (
+                  <>
+                    <span>{storeLabel(task.store)}</span>
+                    {failure && <small className="download-error-detail">{failure.message}</small>}
+                  </>
+                )}
+              </div>
+              <div className="download-task-actions">
+                {active && (task.store === 'epic' || task.store === 'gog') && (
+                  <button className="download-action danger" data-controller-focus onClick={() => updateTask(task, 'cancel')}>Cancel</button>
+                )}
+                {active && task.external && (
+                  <button className="download-action subtle" data-controller-focus onClick={() => updateTask(task, 'dismiss')}>Stop tracking</button>
+                )}
+                {active && task.store === 'steam' && !task.external && (
+                  <span className="steam-cancel-note">Cancel in Steam</span>
+                )}
+                {failure?.services && <button className="download-action" data-controller-focus onClick={openServices}>Services</button>}
+                {(failed || cancelled) && (
+                  <>
+                    <button className="download-action" data-controller-focus disabled={startingInstalls.includes(task.game_id)} onClick={() => handleInstall(task.game_id, task.source_id)}>Retry</button>
+                    <button className="download-action subtle" data-controller-focus onClick={() => updateTask(task, 'dismiss')}>Dismiss</button>
+                  </>
+                )}
+              </div>
+            </article>
+          )
+        })}
+      </section>
+    )
+  }
+
   const hubClassName = compactMode ? 'hub-layout compact-mode' : 'hub-layout'
   return (
     <div className={hubClassName}>
-      {renderSidebar()}
-      <div className="hub-stage">
+      <div className={'hub-stage orbit-' + activeView}>
         {renderTopbar()}
-        <main className="hub-page">
-          {activeView === 'home' && (
-            <>
-              {renderFeaturedGame(
-                true,
-                lastPlayedGame ?? featuredGame,
-                lastPlayedGame ? 'Continue playing' : 'From your library'
-              )}
-              {renderGameRail('Continue playing', continueGames)}
-              {renderGameRail('Recently added', [...games].sort((left, right) => right.id - left.id).slice(0, 10), 'sparkles')}
-            </>
-          )}
+        <main className="hub-page" key={activeView}>
+          {activeView === 'home' && (spotlight ? <>
+            <Backdrop key={spotlight.id} game={spotlight} />
+            <section className="orbit-hero">
+              <div className="orbit-eyebrow">{spotlight.stores.split(',').filter(Boolean).map(storeLabel).join('  ·  ')}</div>
+              <h1>{spotlight.title}</h1>
+              <p>{spotlight.installed ? 'Installed' : 'In your library'}
+                {spotlight.last_played_at && '  ·  Last played ' + formatLastPlayed(spotlight.last_played_at)}</p>
+              <div className="featured-actions">
+                <button className="primary-action" data-origin="hero-action" data-controller-focus
+                  data-pad-up=".hub-nav-item.active" data-pad-down=".game-rail [data-preview=true]"
+                  onClick={() => openGame(spotlight.id, undefined, !!spotlight.installed)}>
+                  {spotlight.installed ? '▶  Play' : 'View game'}
+                </button>
+                <button className="orbit-info" data-origin="hero-info" data-controller-focus
+                  data-pad-up=".hub-nav-item.active" data-pad-down=".game-rail [data-preview=true]"
+                  onClick={() => openGame(spotlight.id)}>Details</button>
+              </div>
+            </section>
+            {renderGameRail('Jump back in', continueGames)}
+          </> : renderFeaturedGame())}
 
-          {activeView === 'library' && (
-            <>
-              {renderFeaturedGame()}
-              {renderGameRail('Continue playing', continueGames)}
-              {renderLibraryGrid()}
-            </>
-          )}
+          {activeView === 'library' && renderLibraryGrid()}
 
           {activeView === 'store' && (
             <>
-              <section className="store-intro">
-                <div><span className="eyebrow"><Store size={14} /> Storefront preview</span><h2>Discover across your libraries</h2><p>Browse the games linked to your connected stores.</p></div>
-                <button className="quiet-action" data-controller-focus onClick={() => navigateTo('account')}>Manage stores <ChevronRight size={16} /></button>
+              {featuredGame && <Backdrop key={featuredGame.id} game={featuredGame} />}
+              <section className="orbit-hero store-feature">
+                <div className="orbit-eyebrow">{featuredGame ? 'Featured from your library' : 'Store'}</div>
+                <h1>{featuredGame?.title ?? 'Discover games'}</h1>
+                <div className="featured-actions">
+                  {featuredGame && <button className="primary-action" data-origin="store-feature" data-controller-focus
+                    onClick={() => openGame(featuredGame.id)}>▶  View game</button>}
+                  <button data-controller-focus onClick={() => navigateTo('account')}>Manage stores</button>
+                </div>
               </section>
-              {renderFeaturedGame()}
-              <div className="store-provider-heading"><h2>From Steam</h2><span>{steamGames.length} titles</span></div>
-              <div className="hub-game-grid">{steamGames.slice(0, 12).map((game) => renderGameCard(game))}</div>
-              <div className="store-provider-heading"><h2>From Epic Games</h2><span>{epicGames.length} titles</span></div>
-              <div className="hub-game-grid">{epicGames.slice(0, 12).map((game) => renderGameCard(game))}</div>
+              <h2 className="destination-heading">Browse stores</h2>
+              <div className="store-tiles">
+                {(['steam', 'epic', 'gog', 'ea'] as const).map(store => (
+                  <button className={'destination-tile ' + store} key={store} data-controller-focus
+                    aria-label={'Browse ' + storeLabel(store)}
+                    onClick={async () => {
+                      try {
+                        if (store === 'ea') {
+                          const result = await window.launcher.openEaApp().catch(() => null)
+                          if (result?.success) return
+                        }
+                        await window.launcher.browseStore(store)
+                      } catch {
+                        setHubIssue({ message: 'Couldn’t open ' + storeLabel(store) + '. Check your connection and try again.' })
+                      }
+                    }}>
+                    <PlatformLogo store={store} />{storeLabel(store)}
+                  </button>
+                ))}
+              </div>
+              {([['Steam', steamGames], ['Epic Games', epicGames], ['GOG', gogGames], ['EA', eaGames]] as const)
+                .map(([name, titles]) => titles.length ? <div key={name}>{renderGameRail('From ' + name, titles.slice(0, 12))}</div> : null)}
             </>
           )}
 
@@ -2753,79 +3369,96 @@ function App() {
 
           {activeView === 'downloads' && (
             <>
+              <h1 className="destination-title">Downloads</h1>
               <section className="downloads-summary">
                 <div>
-                  <span className="eyebrow">Install manager</span>
-                  <h2>{downloadWarning ? 'Refreshing downloads…' : activeDownloads.length ? 'Downloads in progress' : downloadTasks.some(task => task.state === 'failed' || task.state === 'cancelled') ? 'Tasks need attention' : 'All caught up'}</h2>
-                  <p>{downloadWarning ? 'Last known status shown. FinalForm will retry automatically.' : downloadTasks.length > 0 ? `${downloadTasks.length} current or recent task${downloadTasks.length === 1 ? '' : 's'}` : 'New installs and their status will appear here.'}</p>
+
+                  <h2>{downloadWarning ? 'Refreshing downloads…' : activeDownloads.length ? 'Downloads in progress' : installQueue.items.length ? 'Games queued' : downloadTasks.some(task => task.state === 'failed' || task.state === 'cancelled') ? 'Tasks need attention' : gameUpdates.length ? 'Updates available' : checkingStores ? 'Checking for updates…' : updateWarning || incomplete ? 'Update check incomplete' : 'All caught up'}</h2>
+                  <p>{downloadWarning ? 'Last known status shown. FinalForm will retry automatically.' : installQueue.items.length ? `${installQueue.items.length} waiting · ${installQueue.running ? 'Queue on' : 'Queue paused'}` : downloadTasks.length > 0 ? `${downloadTasks.length} current or recent task${downloadTasks.length === 1 ? '' : 's'}` : gameUpdates.length ? 'Select a game to see its details.' : checkingStores ? 'Checking installed games.' : incomplete || updateWarning ? 'Some games could not be checked.' : 'Your installed games are up to date.'}</p>
                 </div>
                 <span className="download-summary-icon"><ArrowDownToLine size={23} /></span>
               </section>
 
-              {downloadTasks.length > 0 && (
-                <section className="download-task-list" aria-label="Download tasks">
-                  <div className="section-heading"><h2>Current and recent</h2><span>{downloadTasks.length} tasks</span></div>
-                  {downloadTasks.map((task) => {
-                    const active = isActiveDownload(task)
-                    const failed = task.state === 'failed'
-                    const cancelled = task.state === 'cancelled'
-                    const failure = failed ? recoveryFor(task.error, 'install') : null
+              {renderTasks('Transferring', activeDownloads)}
+              {installQueue.items.length > 0 && <section className="install-queue" aria-label="Install queue">
+                <div className="section-heading">
+                  <h2>Install queue ({installQueue.items.length})</h2>
+                  <button className="quiet-action queue-toggle" data-controller-focus
+                    onClick={() => changeQueue(installQueue.running ? 'pause' : 'start')}>
+                    {installQueue.running ? 'Pause queue' : 'Start queue'}
+                  </button>
+                </div>
+                <p>{installQueue.running ? 'Starts one game at a time while FinalForm is focused. Pausing lets the current transfer finish.'
+                  : 'Start the queue when ready. Games install in order using your current library settings.'}</p>
+                {installQueue.items.map((item, index) => <div className="queue-entry" key={item.sourceId}>
+                  <button className="patch-row" data-controller-focus data-origin={`queue-${item.sourceId}`} onClick={() => openGame(item.gameId)}>
+                    {downloadArt(item.gameId)}
+                    <strong>{index + 1}. {item.title}</strong>
+                    <span>{storeLabel(item.store)}{item.store === 'ea' && ' · Finish in EA'}</span>
+                    <ChevronRight size={16} />
+                  </button>
+                  {index > 0 && <button className="quiet-action" data-controller-focus onClick={() => changeQueue('first', item.sourceId)}>Move to front</button>}
+                  <button className="quiet-action" data-controller-focus onClick={() => changeQueue('remove', item.sourceId)}>Remove</button>
+                </div>)}
+              </section>}
+              <section className="game-updates" aria-label="Game updates">
+                <div className="section-heading">
+                  <h2>Game updates ({gameUpdates.length})</h2>
+                  <button className="quiet-action" data-controller-focus aria-disabled={checkingStores}
+                    onClick={() => {
+                      if (checkingStores) return
+                      refreshUpdates(n => n + 1)
+                      void checkStoreUpdates(true)
+                    }}>
+                    <RefreshCw size={15} className={checkingStores ? 'spinning' : ''} />
+                    {checkingStores ? 'Checking…' : 'Check again'}
+                  </button>
+                </div>
+                {autoGames && policy && !policy.allowed && <p role="status">Automatic updates wait until {policy.label.split(' ')[0]} console time. You can still update manually.</p>}
+                {(updateWarning || incomplete) && !checkingStores && (gameUpdates.length > 0 || downloadTasks.length > 0) &&
+                  <p role="status">Some games could not be checked. Results may be incomplete.</p>}
+                {gameUpdates.map(update => {
+                  const origin = update.store === 'steam' ? `patch-${update.appId}` : `store-patch-${update.sourceId}`
+                  return (
+                    <div className="patch-entry" key={origin}>
+                      <button className="patch-row" data-controller-focus data-origin={origin}
+                        onClick={() => openGame(update.id)}>
+                        {downloadArt(update.id)}
+                        <strong>{update.title}</strong>
+                        <span>{storeLabel(update.store)} · {update.store === 'steam' && update.totalBytes > 0 &&
+                          `${formatBytes(update.downloadedBytes)} of ${formatBytes(update.totalBytes)} · `}{update.state}
+                          {update.state === 'Updating' && transferLabel(update) && <small className="patch-rate">{transferLabel(update)}</small>}
+                        </span>
+                        <ChevronRight size={16} />
+                      </button>
+                      {renderUpdateButton(update)}
+                    </div>
+                  )
+                })}
+                {steamUpdates.length > 0 && (
+                  <button className="quiet-action" data-controller-focus onClick={async () => {
+                    try {
+                      const result = await window.launcher.openSteamDownloads()
+                      if (!result.success) throw new Error(result.error)
+                    } catch { setHubIssue({ message: 'Couldn’t open Steam. Check the client and try again.', services: true }) }
+                  }}>Open Steam downloads <ExternalLink size={15} /></button>
+                )}
+              </section>
 
-                    return (
-                      <article className={`download-task ${failed ? 'failed' : ''} ${cancelled ? 'cancelled' : ''}`} key={task.source_id}>
-                        <div className="download-task-art">
-                          {task.cover_image && <img src={task.cover_image} alt="" />}
-                        </div>
-                        <div className="download-task-main">
-                          <div className="download-task-title-row">
-                            <strong>{task.title}</strong>
-                            <span className={`download-state ${failed ? 'failed' : cancelled ? 'cancelled' : active ? 'active' : 'complete'}`}>
-                              {failed ? 'Failed' : cancelled ? 'Cancelled' : task.unavailable ? 'Rechecking' : active ? 'In progress' : 'Installed'}
-                            </span>
-                          </div>
-                          {active ? <InstallProgress task={task} /> : (
-                            <>
-                              <span>{storeLabel(task.store)}</span>
-                              {failure && <small className="download-error-detail">{failure.message}</small>}
-                            </>
-                          )}
-                        </div>
-                        <div className="download-task-actions">
-                          {active && (task.store === 'epic' || task.store === 'gog') && (
-                            <button className="download-action danger" data-controller-focus onClick={() => updateTask(task, 'cancel')}>Cancel</button>
-                          )}
-                          {active && task.external && (
-                            <button className="download-action subtle" data-controller-focus onClick={() => updateTask(task, 'dismiss')}>Stop tracking</button>
-                          )}
-                          {active && task.store === 'steam' && !task.external && (
-                            <span className="steam-cancel-note">Cancel in Steam</span>
-                          )}
-                          {failure?.services && <button className="download-action" data-controller-focus onClick={openServices}>Services</button>}
-                          {(failed || cancelled) && (
-                            <>
-                              <button className="download-action" data-controller-focus disabled={startingInstalls.includes(task.game_id)} onClick={() => handleInstall(task.game_id, task.source_id)}>Retry</button>
-                              <button className="download-action subtle" data-controller-focus onClick={() => updateTask(task, 'dismiss')}>Dismiss</button>
-                            </>
-                          )}
-                        </div>
-                      </article>
-                    )
-                  })}
-                </section>
-              )}
-              <div className="section-heading"><h2><ArrowDownToLine size={18} /> Ready to install</h2><span>{games.length - installedGames.length}</span></div>
-              <div className="hub-game-grid">{games.filter((game) => !game.installed).slice(0, 18).map((game) => renderGameCard(game))}</div>
+              {renderTasks('Recent', downloadTasks.filter(task => !isActiveDownload(task)))}
+              <div className="section-heading"><h2><ArrowDownToLine size={18} /> Ready to install</h2><span>{readyToInstall.length}</span></div>
+              <div className="hub-game-grid">{readyToInstall.slice(0, 18).map((game) => renderGameCard(game))}</div>
               {games.length === installedGames.length && <div className="empty-state"><CircleCheck size={25} /><h3>Everything is installed</h3><p>New installs will appear here.</p></div>}
             </>
           )}
 
           {activeView === 'account' && (
             <>
-              <section className="account-hero"><span className="large-avatar"><UserRound size={29} /></span><div><span className="eyebrow">Local profile</span><h2>{profileName || 'Player'}</h2><p>{games.length} games across connected libraries</p></div><button className="quiet-action" data-controller-focus onClick={() => navigateTo('settings')}>Account settings <ChevronRight size={16} /></button></section>
-              <div className="section-heading"><h2>Connected store fronts</h2><button className="text-action" data-controller-focus onClick={() => { setSettingsTab('services'); navigateTo('settings') }}>Manage</button></div>
-              <div className="service-grid">{renderProviderCard('steam')}{renderProviderCard('epic')}{renderProviderCard('ea')}{renderProviderCard('gog')}</div>
-              {renderMoreStores()}
-              <div className="account-library-summary"><div><strong>{games.length}</strong><span>Imported games</span></div><div><strong>{installedGames.length}</strong><span>Installed here</span></div><div><strong>{steamGames.length + epicGames.length + eaGames.length + gogGames.length}</strong><span>Store listings</span></div></div>
+              <section className="account-dashboard">
+                <h1 className="destination-title">Account</h1>
+                {renderIdentity()}
+                <button className="quiet-action" onClick={() => goSettings('account')}>Account settings <ChevronRight size={16} /></button>
+              </section>
             </>
           )}
 

@@ -4,11 +4,11 @@ const { DatabaseSync } = require('node:sqlite')
 const db = new DatabaseSync(':memory:')
 db.exec(`
   CREATE TABLE games(id, title);
-  CREATE TABLE game_sources(id, game_id, store, store_game_id);
+  CREATE TABLE game_sources(id, game_id, store, store_game_id, owned);
   CREATE TABLE installations(id, game_source_id, install_state, install_path, launch_method, launch_target);
   CREATE TABLE game_sessions(id INTEGER PRIMARY KEY, game_id, source_id, status, started_at, ended_at);
   INSERT INTO games VALUES(1, 'Example');
-  INSERT INTO game_sources VALUES(2, 1, 'epic', 'example');
+  INSERT INTO game_sources VALUES(2, 1, 'epic', 'example', 1);
   INSERT INTO installations VALUES(3, 2, 'installed', '/games/example', 'epic', 'bad-target');
 `)
 

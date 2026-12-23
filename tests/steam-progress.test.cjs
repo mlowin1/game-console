@@ -23,6 +23,8 @@ test('a partial Steam manifest survives library sync without becoming playable',
   "name" "Fixture"
   "installdir" "Fixture"
   "StateFlags" "${flags}"
+  "buildid" "100"
+  "TargetBuildID" "101"
   "BytesDownloaded" "512"
   "BytesToDownload" "2048"
 }`)
@@ -39,4 +41,13 @@ test('a partial Steam manifest survives library sync without becoming playable',
   const row = db.prepare('SELECT * FROM installations').get()
   assert.equal(row.launch_target, 'steam://rungameid/123')
   assert.equal(row.install_path, path.join(root, 'steamapps/common/Fixture'))
+  const { getSteamUpdates } = require('../electron/services/steam-install-status-service.cjs')
+  assert.deepEqual(getSteamUpdates().updates, [])
+  manifest(518)
+  importSteamLibrary(root)
+  assert.deepEqual(await getDownloadTasks(), [])
+  assert.deepEqual(getSteamUpdates().updates, [{ id: 1, title: 'Fixture', appId: '123', targetBuild: '101', active: false,
+    paused: true, downloadedBytes: 512, totalBytes: 2048 }])
+  db.exec('UPDATE game_sources SET owned = 0')
+  assert.deepEqual(getSteamUpdates().updates, [])
 })

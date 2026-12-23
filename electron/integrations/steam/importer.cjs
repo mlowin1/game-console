@@ -13,6 +13,7 @@ function importSteamLibrary(steamRootPath) {
   const results = []
 
   const syncLibrary = db.transaction(() => {
+    const localOwnership = !db.prepare("SELECT 1 FROM app_settings WHERE key = 'steam_ownership_synced'").get()
     // AppIDs actually installed according to the current Steam scan.
     const discoveredAppIds = new Set(
       discoveredGames.map((game) => game.appId)
@@ -63,7 +64,7 @@ function importSteamLibrary(steamRootPath) {
       if (source) {
         gameId = source.game_id
 
-        db.prepare(`
+        if (localOwnership) db.prepare(`
           UPDATE game_sources
           SET owned = 1
           WHERE id = ?
@@ -100,10 +101,11 @@ function importSteamLibrary(steamRootPath) {
             store_game_id,
             owned
           )
-          VALUES (?, 'steam', ?, 1)
+          VALUES (?, 'steam', ?, ?)
         `).run(
           gameId,
-          steamGame.appId
+          steamGame.appId,
+          Number(localOwnership)
         )
 
         source = {
@@ -120,7 +122,7 @@ function importSteamLibrary(steamRootPath) {
       `).get(source.source_id)
 
       // A manifest can appear before the client has finished downloading.
-      const state = steamGame.stateFlags === 4 ? 'installed' : 'installing'
+      const state = (steamGame.stateFlags === 4 || steamGame.updatePending || steamGame.needsVerification) ? 'installed' : 'installing'
       if (existingInstallation) {
         db.prepare(`
           UPDATE installations

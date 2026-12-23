@@ -40,7 +40,7 @@ function getJson(path) {
           if (response.statusCode !== 200) {
             reject(
               new Error(
-                `SteamGridDB HTTP ${response.statusCode}: ${body}`
+                `SteamGridDB HTTP ${response.statusCode}`
               )
             )
 

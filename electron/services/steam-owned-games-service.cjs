@@ -2,7 +2,7 @@ const https = require('https')
 
 function getJson(url) {
   return new Promise((resolve, reject) => {
-    https
+    const request = https
       .get(url, (response) => {
         if (response.statusCode !== 200) {
           response.resume()
@@ -33,6 +33,7 @@ function getJson(url) {
         })
       })
       .on('error', reject)
+    request.setTimeout(15000, () => request.destroy(new Error('Steam network timeout')))
   })
 }
 
@@ -69,8 +70,16 @@ async function getOwnedSteamGames() {
 
   const data = await getJson(url)
 
-  const games =
-    data?.response?.games ?? []
+  return parseOwnedGames(data?.response)
+}
+
+function parseOwnedGames(response) {
+  const games = response?.games
+  if (!Array.isArray(games) || !games.length || response.game_count !== games.length ||
+      games.some(game => !Number.isSafeInteger(game?.appid) || game.appid <= 0) ||
+      new Set(games.map(game => game.appid)).size !== games.length) {
+    throw new Error('Steam library empty, private or incomplete')
+  }
 
   return games.map((game) => ({
     appId: String(game.appid),
@@ -81,5 +90,6 @@ async function getOwnedSteamGames() {
 }
 
 module.exports = {
+  parseOwnedGames,
   getOwnedSteamGames,
 }

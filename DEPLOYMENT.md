@@ -74,3 +74,21 @@ games still belong to the same Linux user. The account server is separate.
 - Test controller disconnect and reconnect, installation progress and recovery.
 - Extend structured readiness logs to game sessions and installer failures.
 - Test the same workflow on the prototype before enabling unattended updates.
+
+## Steam and alternate artwork
+
+On the Linux test machine, store STEAM_WEB_API_KEY, STEAM_ID and
+STEAMGRIDDB_API_KEY as KEY=value lines in
+`~/.config/FinalForm-Test/launcher.env` (mode 600). Restart the launcher
+after changing this file. Environment variables take precedence. The file
+stays on the device across releases and rollbacks.
+
+After the first complete, nonempty Steam account sync, manifests only
+update installation status. Incomplete or empty responses keep the last
+known ownership until a successful retry.
+
+For a Linux test VM with limited 3D acceleration, set
+`FINALFORM_EPIC_SOFTWARE_RENDER_IDS` in launcher.env to a comma-separated
+list of Epic app IDs that need software OpenGL. This sets
+`LIBGL_ALWAYS_SOFTWARE=1` only for those launches. Leave it unset on hardware
+with working GPU acceleration. Software rendering can be slow.

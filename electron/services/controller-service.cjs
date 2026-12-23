@@ -46,7 +46,7 @@ function findController() {
   return discoverControllers().supported[0]?.file ?? null
 }
 
-function createInput(mapping, emit) {
+function createInput(mapping, emit, onAxis) {
   const buttons = new Set()
   const held = new Map()
   const repeats = new Map()
@@ -68,6 +68,10 @@ function createInput(mapping, emit) {
   }
 
   function handleAxis(axis, value, initial) {
+    if (!initial && onAxis?.(axis, value)) {
+      release(axis)
+      return
+    }
     const config = axes.get(axis)
     if (!config) return
     const [negative, positive, threshold, neutral] = config
@@ -115,7 +119,7 @@ function createInput(mapping, emit) {
           else if (value === 1 && !buttons.has(number)) {
             buttons.add(number)
             const command = mapping.buttons[number]
-            if (!initial && command) emit(command)
+            if (!initial && command) emit(command, number)
           }
         }
       }
@@ -125,7 +129,7 @@ function createInput(mapping, emit) {
 }
 
 function startController({
-  onCommand, onConnected, onDisconnected, onStatus,
+  onCommand, onAxis, onConnected, onDisconnected, onStatus,
   discover = discoverControllers,
   open = file => fs.createReadStream(file, { highWaterMark: 64 }),
 } = {}) {
@@ -151,9 +155,9 @@ function startController({
     const { file, mapping } = device
     const session = { file, connected: false }
     active = session
-    const input = createInput(mapping, command => {
-      if (active === session && session.connected) onCommand?.(command)
-    })
+    const input = createInput(mapping, (command, button) => {
+      if (active === session && session.connected) onCommand?.(command, button)
+    }, onAxis)
     session.reset = input.reset
     function disconnect(error) {
       if (active !== session) return

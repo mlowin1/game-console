@@ -309,7 +309,7 @@ function findRunningEpicGameProcesses(appId, installPath, excludedPid) {
   })
 }
 
-function startOperation(appId, action) {
+function startOperation(appId, action, reduced = false) {
   if (!appId) {
     return { success: false, error: 'Missing Epic App ID' }
   }
@@ -323,17 +323,36 @@ function startOperation(appId, action) {
   const key = operationKey(appId)
   const existing = operations.get(key)
 
-  if (existing?.child.exitCode === null) {
+  // A signal-terminated child keeps exitCode === null even after close.
+  // Wait for Legendary to release the install lock before a quick retry.
+  if (existing?.cancelled && !existing.finished) {
+    return new Promise(resolve => {
+      const retry = () => {
+        clearTimeout(timer)
+        resolve(startOperation(appId, action, reduced))
+      }
+      const timer = setTimeout(() => {
+        existing.child.off('close', retry)
+        resolve({ success: false, error: 'Epic cancellation still pending. Retry shortly.' })
+      }, 10000)
+      existing.child.once('close', retry)
+    })
+  }
+
+  if (existing && !existing.finished) {
     return {
       success: false,
       error: `Legendary is already ${existing.action}ing this game`,
     }
   }
 
-  const args =
-    action === 'install'
-      ? ['--yes', 'install', String(appId)]
-      : ['--yes', 'uninstall', String(appId)]
+  if (!['install', 'uninstall', 'update'].includes(action) || String(appId).startsWith('-')) {
+    return { success: false, error: 'Invalid Epic request' }
+  }
+  const args = ['--yes', action, String(appId)]
+  if (action === 'install') args.push('--base-path', require('../../services/libraries.cjs').installFolder('epic'))
+  if (action === 'update') args.push('--update-only', '--skip-dlcs')
+  if (action === 'update' && reduced) args.push('--max-workers', '1')
 
   let child
 
@@ -356,6 +375,7 @@ function startOperation(appId, action) {
   operations.set(key, operation)
 
   const collectOutput = (chunk) => {
+    require('../../services/transfer-stats.cjs').collectStats(operation, chunk)
     operation.output = sanitizeOutput(
       `${operation.output}${chunk.toString()}`
     ).slice(-16000)
@@ -413,8 +433,10 @@ function cancelOperation(appId) {
     }
   }
 
+  if (!operation.child.kill('SIGINT')) {
+    return { success: false, error: 'Epic download already stopped. Refresh Downloads.' }
+  }
   operation.cancelled = true
-  operation.child.kill('SIGTERM')
 
   return {
     success: true,
@@ -495,10 +517,14 @@ function launchGame(appId, lifecycle = {}, installPath = null) {
       launchArgs.push('--wine', wine64Command)
     }
 
+    const softwareIds = (process.env.FINALFORM_EPIC_SOFTWARE_RENDER_IDS || '').split(',')
+    const env = softwareIds.some(id => id.trim() === String(appId))
+      ? { ...process.env, LIBGL_ALWAYS_SOFTWARE: '1' }
+      : process.env
     const child = spawn(
       getCommand(),
       launchArgs,
-      { detached: true, stdio: ['ignore', 'pipe', 'pipe'] }
+      { env, detached: true, stdio: ['ignore', 'pipe', 'pipe'] }
     )
     let output = ''
     let started = false
@@ -610,7 +636,30 @@ function launchGame(appId, lifecycle = {}, installPath = null) {
   })
 }
 
+// list-installed --check-updates omits remote versions in JSON mode.
+async function getVersionPairs() {
+  const local = toRows(await runJsonCommand(['list-installed', '--json']))
+  const catalog = toRows(await runJsonCommand(['list', '--json']))
+  const assets = new Map(catalog.map(game => [game.app_name, game.asset_infos]))
+  return local.filter(game => !game.is_dlc).map(game => ({
+    id: game.app_name, path: game.install_path, installed: game.version,
+    latest: assets.get(game.app_name)?.[game.platform]?.build_version,
+  }))
+}
+
+async function relocate(appId, destination) {
+  if (!appId || appId.startsWith('-')) throw Error('Invalid Epic game.')
+  const exec = require('node:util').promisify(require('node:child_process').execFile)
+  await exec(getCommand(), ['--yes', 'move', appId, path.dirname(destination), '--skip-move'], { timeout: 30000 })
+  const games = await listInstalledGames(true)
+  if (!games.some(game => game.appId === appId && game.installPath === destination)) {
+    throw Error('Epic could not confirm the new location. Both copies were kept.')
+  }
+}
+
 module.exports = {
+  relocate,
+  getVersionPairs,
   getConnectionStatus,
   getOperation,
   cancelOperation,

@@ -8,7 +8,8 @@ const CONTROLLER_MAPPINGS = {
 
       return (
         name.includes('sony') &&
-        name.includes('dualsense')
+        name.includes('dualsense') &&
+        !name.includes('motion sensors')
       )
     },
 
@@ -17,6 +18,10 @@ const CONTROLLER_MAPPINGS = {
       1: 'back',
       2: 'menu',
       3: 'secondary',
+      4: 'topbar',
+      5: 'enter',
+      8: 'external',
+      9: 'menu', // DualSense Options. Leave the PS button to Steam.
     },
 
     axes: {

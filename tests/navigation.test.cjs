@@ -1,6 +1,6 @@
 const { test } = require('node:test')
 const assert = require('node:assert/strict')
-const { nextIndex, editText } = require('../src/navigation.ts')
+const { nextIndex, editText, editDraft } = require('../src/navigation.ts')
 const rect = (left, top, width = 60) => ({ left, top, width, height: 40 })
 
 test('horizontal travel prefers the aligned control over an offset row', () => {
@@ -22,4 +22,17 @@ test('controller edits respect limits and preserve whole Unicode code points', (
   assert.equal(editText('A🎮', 'Delete', 32), 'A')
   assert.equal(editText('', 'Delete', 32), '')
   assert.equal(editText('abc', 'Clear', 32), '')
+})
+
+test('cursor editing respects grapheme boundaries, even for joined emoji', () => {
+  const text = 'a👩🏽‍🚀z'
+  const end = { text, cursor: text.length }
+  const middle = editDraft(end, 'Previous', 32)
+  const start = editDraft(middle, 'Previous', 32)
+  assert.equal(start.cursor, 1)
+  assert.deepEqual(editDraft(start, 'Next', 32), middle)
+  assert.deepEqual(editDraft(middle, 'Delete', 32), { text: 'az', cursor: 1 })
+  assert.deepEqual(editDraft(start, 'ForwardDelete', 32), { text: 'az', cursor: 1 })
+  assert.deepEqual(editDraft(start, 'Space', text.length), start)
+  assert.deepEqual(editDraft(start, 'Clear', 32), { text: '', cursor: 0 })
 })

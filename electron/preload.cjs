@@ -4,12 +4,22 @@ contextBridge.exposeInMainWorld('launcher', {
   platform: process.platform,
   version: '0.1.0',
 
+  setStoreLibrary: (store, id) => ipcRenderer.invoke('games:store-library', store, id),
+  setDefaultLibrary: id => ipcRenderer.invoke('games:default-library', id),
+  verifySteamFiles: sourceId => ipcRenderer.invoke('steam:verify-files', sourceId),
+  moveGame: (sourceId, id) => ipcRenderer.invoke('games:move', sourceId, id),
+  quickStatus: () => ipcRenderer.invoke('quick:read'),
+  changeQuick: (action, value) => ipcRenderer.invoke('quick:apply', action, value),
+  browseStore: store => ipcRenderer.invoke('store:browse', store),
+  openSteamSettings: () => ipcRenderer.invoke('steam:settings'),
+  getStorage: () => ipcRenderer.invoke('games:storage'),
   getGames: async () => {
     const games = await ipcRenderer.invoke('games:getAll')
     ipcRenderer.send('console:ready')
     return games
   },
 
+  getScreenshots: gameId => ipcRenderer.invoke('games:screenshots', gameId),
   getGameDetails: (gameId) =>
     ipcRenderer.invoke('games:getDetails', gameId),
 
@@ -19,6 +29,16 @@ contextBridge.exposeInMainWorld('launcher', {
       gameId
     ),
 
+  updateSteamGame: id => ipcRenderer.invoke('steam:update-game', id),
+  getUpdateSettings: () => ipcRenderer.invoke('updates:settings'),
+  cycleUpdateSetting: key => ipcRenderer.invoke('updates:cycle', key),
+  setAutomaticUpdates: enabled => ipcRenderer.invoke('updates:set-auto', enabled),
+  updateStoreGame: sourceId => ipcRenderer.invoke('stores:update-game', sourceId),
+  getStoreUpdates: force => ipcRenderer.invoke('stores:updates', force),
+  getSteamUpdates: () => ipcRenderer.invoke('steam:updates'),
+  openSteamDownloads: () => ipcRenderer.invoke('steam:open-downloads'),
+  getInstallQueue: () => ipcRenderer.invoke('installs:queue'),
+  changeInstallQueue: (action, id) => ipcRenderer.invoke('installs:change', action, id),
   getDownloadTasks: () =>
     ipcRenderer.invoke('games:download-tasks'),
 

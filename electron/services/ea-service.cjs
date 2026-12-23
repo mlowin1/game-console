@@ -80,7 +80,58 @@ function upsertInstallation(db, sourceId, { installed, installPath, launchTarget
   }
 }
 
-function syncEa({ scanInstalledGames = eaApp.scanInstalledGames } = {}) {
+// EA Desktop records base-game status separately from catalog lookups.
+// A partial log is additive only. Never remove games based on missing lines.
+function parseEaLibrary(text) {
+  const titles = new Map()
+  const licenses = new Set()
+  const games = new Map()
+  for (const line of text.split('\n')) {
+    const slug = line.match(/getGameStatusV2\)\s+offerId=\[([^\]]+)\] slug=\[([a-z0-9-]+)\]/i)
+    if (slug) titles.set(slug[1], slug[2])
+    const license = line.match(/requestLicenseRefresh\).*?offerId=\[([^\]]+)\]/)
+    if (license) licenses.add(license[1])
+    const marker = 'signal to SPA: ['
+    const start = line.indexOf(marker)
+    if (start < 0 || !line.includes('sendInstallStatus)')) continue
+    try {
+      const item = JSON.parse(line.slice(start + marker.length).trim().slice(0, -1))
+      if (item.isBaseGame === true && item.gameStatus?.externalSource === 'EA' &&
+          /^[1-9]\d*$/.test(String(item.masterTitleId))) {
+        games.set(item.offerId, String(item.masterTitleId))
+      }
+    } catch { /* Ignore incomplete records during a write. */ }
+  }
+  const result = []
+  for (const [offer, id] of games) {
+    const slug = titles.get(offer)
+    if (!slug || !licenses.has(offer)) continue
+    const title = slug === 'skate' ? 'skate.' : slug.replaceAll('-', ' ').replace(/\b\w/g, c => c.toUpperCase())
+    result.push({ id, title })
+  }
+  return result
+}
+
+function localEaLibrary() {
+  return parseEaLibrary(readEaStatusLog())
+}
+
+function readEaStatusLog() {
+  const fs = require('node:fs')
+  const file = require('node:path').join(eaApp.getEaAppStatus().prefixPath, 'drive_c',
+    'ProgramData', 'EA Desktop', 'Logs', 'EADesktopVerbose.log')
+  let fd
+  try {
+    fd = fs.openSync(file, 'r')
+    const size = fs.fstatSync(fd).size
+    const bytes = Buffer.alloc(Math.min(size, 8 * 1024 * 1024))
+    const n = fs.readSync(fd, bytes, 0, bytes.length, size - bytes.length)
+    return bytes.toString('utf8', 0, n)
+  } catch { return '' }
+  finally { if (fd !== undefined) fs.closeSync(fd) }
+}
+
+function syncEa({ scanInstalledGames = eaApp.scanInstalledGames, library = localEaLibrary() } = {}) {
   const installedGames = scanInstalledGames()
   const includePlayList = isEaPlayEnabled()
   const db = getDatabase()
@@ -113,11 +164,23 @@ function syncEa({ scanInstalledGames = eaApp.scanInstalledGames } = {}) {
     const present = new Set(installedGames.map((game) => game.contentIds[0]))
     for (const source of known) {
       if (!present.has(source.store_game_id)) {
+        const existing = db.prepare('SELECT install_path FROM installations WHERE game_source_id = ?').get(source.id)
+        if (existing?.install_path && require('./ea-storage.cjs').disconnected(existing.install_path)) continue
         db.prepare(`
           UPDATE installations SET install_state = 'not_installed', install_path = NULL
           WHERE game_source_id = ? AND install_state = 'installed'
         `).run(source.id)
       }
+    }
+
+    for (const { id, title } of library) {
+      if (present.has(id) || installedTitles.has(normalizeTitle(title))) continue
+      const result = upsertSource(db, { storeGameId: id, title, owned: true, description: 'Available through the EA app.' })
+      if (!db.prepare('SELECT id FROM installations WHERE game_source_id = ?').get(result.id)) {
+        upsertInstallation(db, result.id, { installed: false })
+      }
+      installedTitles.add(normalizeTitle(title))
+      if (result.created) added++
     }
 
     for (const title of playList.titles) {
@@ -140,7 +203,7 @@ function syncEa({ scanInstalledGames = eaApp.scanInstalledGames } = {}) {
   })()
 
   return {
-    found: installedGames.length,
+    found: db.prepare("SELECT COUNT(*) AS n FROM game_sources WHERE store = 'ea' AND owned = 1").get().n,
     added,
     updated,
     installed: installedGames.length,
@@ -160,17 +223,13 @@ function getEaConnectionStatus() {
   }
 }
 
-// EA has no download API; installation happens in the EA app.
-async function requestEaInstall(storeGameId) {
-  const id = String(storeGameId)
-  if (id.startsWith(PLAY_PREFIX)) {
-    return eaApp.openEaApp('origin2://library/open').then((result) => result.success
-      ? { success: true, handedOff: true, message: 'Find the game in the EA app and choose Install.' }
-      : result)
-  }
-  return eaApp.openEaApp(`origin2://game/download?offerIds=${encodeURIComponent(id)}`).then((result) => result.success
-    ? { success: true, handedOff: true, message: 'Continue the download in the EA app.' }
-    : result)
+// EA Desktop rejects the old Origin game/download protocol.
+async function requestEaInstall() {
+  if (require('./ea-storage.cjs').disconnected()) return { success: false, error: 'Reconnect the EA library drive first.' }
+  const result = await eaApp.openEaApp('origin2://library/open')
+  return result.success
+    ? { success: true, handedOff: true, message: 'Select the game in EA Library and choose Download.' }
+    : result
 }
 
 function getEaInstallStatus(storeGameId) {
@@ -186,6 +245,8 @@ async function launchEa(launchTarget, lifecycle = {}, { pollInterval = 2000, lau
   const { contentId, executable } = decodeLaunchTarget(launchTarget)
   if (!contentId) return { success: false, error: 'No EA launch target provided' }
 
+  // EA maps the launch link’s offerIds parameter to contentIds. Use the
+  // installer ID here.
   const opened = await eaApp.openEaApp(`origin2://game/launch?offerIds=${encodeURIComponent(contentId)}&autoDownload=0`)
   if (!opened.success) return opened
 
@@ -209,6 +270,8 @@ async function launchEa(launchTarget, lifecycle = {}, { pollInterval = 2000, lau
 }
 
 module.exports = {
+  readEaStatusLog,
+  parseEaLibrary,
   PLAY_PREFIX,
   getEaConnectionStatus,
   getEaInstallStatus,

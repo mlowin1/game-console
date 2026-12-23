@@ -7,6 +7,11 @@ if (deployment) {
   const profile = path.join(app.getPath('appData'), 'FinalForm-Test')
   require('node:fs').mkdirSync(profile, { recursive: true })
   app.setPath('userData', profile)
+  const settings = {}
+  require('dotenv').config({ path: path.join(profile, 'launcher.env'), processEnv: settings, quiet: true })
+  for (const key of ['STEAM_WEB_API_KEY', 'STEAM_ID', 'STEAMGRIDDB_API_KEY', 'FINALFORM_EPIC_SOFTWARE_RENDER_IDS']) {
+    if (settings[key]) process.env[key] ??= settings[key]
+  }
   ipcMain.once('console:ready', (event) => {
     if (event.sender !== mainWindow?.webContents) return
     require('node:fs').writeFileSync(path.join(__dirname, '..', '.ready'), deployment)
@@ -14,7 +19,7 @@ if (deployment) {
   })
 }
 const { initializeDatabase } = require('./database/db.cjs')
-const { seedDatabase } = require('./database/seed.cjs')
+const { retireDemoSources } = require('./database/seed.cjs')
 const {
   getGames,
   getGameDetails,
@@ -76,6 +81,7 @@ const gogService = require('./services/gog-service.cjs')
 function openGogLogin(url, extractCode) {
   return new Promise((resolve) => {
     const loginWindow = new BrowserWindow({
+      show: false,
       width: 520,
       height: 720,
       parent: mainWindow && !mainWindow.isDestroyed() ? mainWindow : undefined,
@@ -108,7 +114,10 @@ function openGogLogin(url, extractCode) {
     loginWindow.webContents.on('will-navigate', (event, targetUrl) => inspect(event, targetUrl))
     loginWindow.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
     loginWindow.on('closed', () => finish(null))
-    loginWindow.loadURL(url)
+    void autoMouse.open(() => {
+      loginWindow.show()
+      return loginWindow.loadURL(url)
+    }).catch(() => finish(null))
   })
 }
 const { createDiscordControllerBridge } = require('./services/discord-controller-bridge.cjs')
@@ -130,15 +139,32 @@ const {
   './services/game-install-service.cjs'
 )
 
+const shop = require('./services/shop.cjs').createShop(BrowserWindow)
 let mainWindow = null
+const { createExternalControls, createAutoMouse } = require('./services/external-controls.cjs')
+const external = createExternalControls()
+const autoMouse = createAutoMouse({
+  focused: () => Boolean(mainWindow && !mainWindow.isDestroyed() && mainWindow.isFocused()),
+  available: () => mainWindow && !mainWindow.isDestroyed() && !activeGames.size &&
+    controller?.getStatus() === 'connected' && !external.active(),
+  activate: () => {
+    inputGeneration++
+    controller.resetInput()
+    external.command('external')
+  },
+})
+const isHandoff = result => result?.success && result.handedOff
 let discordBridge = null
 let controller = null
 let inputGeneration = 0
 
 function resetControllerInput() {
+  autoMouse.cancel()
+  external.stop()
   inputGeneration++
   controller?.resetInput()
 }
+let lastControllerInput = Date.now()
 const activeGames = new Set()
 
 function refreshCompatibilityInBackground() {
@@ -160,6 +186,14 @@ function refreshCompatibilityInBackground() {
 }
 
 async function syncStartupLibraryInBackground() {
+  try {
+    if (eaService.getEaConnectionStatus().connected) {
+      const result = eaService.syncEa()
+      recordProviderSync('ea', { success: true, gameCount: result.found })
+    }
+  } catch {
+    recordProviderSync('ea', { success: false, error: 'EA local library unavailable' })
+  }
   try {
     const ownedGames = await getOwnedSteamGames()
     const ownedResult = importOwnedSteamGames(ownedGames)
@@ -187,6 +221,10 @@ async function syncStartupLibraryInBackground() {
     console.error('Steam startup sync failed:', error)
   }
 
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    mainWindow.webContents.send('library:changed')
+  }
+
   try {
     const metadataResult = await refreshSteamMetadata()
     console.log(
@@ -210,7 +248,7 @@ function createWindow() {
     icon: path.join(__dirname, '../public/finalform-icon-256.png'),
     show: true,
 
-    backgroundColor: '#111111',
+    backgroundColor: '#010516',
 
     fullscreen: false,
     frame: !CONSOLE_MODE,
@@ -218,6 +256,8 @@ function createWindow() {
     autoHideMenuBar: true,
 
     webPreferences: {
+      // Controller events arrive through IPC rather than browser input events.
+      autoplayPolicy: 'no-user-gesture-required',
       preload: path.join(
         __dirname,
         'preload.cjs'
@@ -236,7 +276,11 @@ function createWindow() {
    * appearing in the console UI.
    */
   mainWindow.setMenuBarVisibility(false)
-  mainWindow.on('blur', resetControllerInput)
+  mainWindow.on('blur', () => {
+    inputGeneration++
+    controller?.resetInput()
+    autoMouse.blur()
+  })
   mainWindow.on('focus', resetControllerInput)
 
   mainWindow.once('ready-to-show', () => {
@@ -297,20 +341,21 @@ function createWindow() {
     )
 
   mainWindow.on('closed', () => {
+    shop.close()
     mainWindow = null
   })
 }
 
 app.whenReady().then(async () => {
   initializeDatabase()
-  seedDatabase()
+  retireDemoSources()
   closeStaleSessions()
 
   const accountLinkService = new AccountLinkService({
     safeStorage,
     tokenPath: path.join(app.getPath('userData'), 'account-credential.json'),
     accountUrl: process.env.FINALFORM_ACCOUNT_URL || 'http://localhost:3001',
-    openExternal: (url) => shell.openExternal(url),
+    openExternal: (url) => autoMouse.open(() => shell.openExternal(url)),
   })
 
   ipcMain.handle('account:get-status', () => accountLinkService.getStatus())
@@ -320,14 +365,14 @@ app.whenReady().then(async () => {
   ipcMain.handle('account:unlink', () => accountLinkService.unlink())
 
   const tailscaleService = createTailscaleService({
-    openExternal: (url) => shell.openExternal(url),
+    openExternal: (url) => autoMouse.open(() => shell.openExternal(url)),
   })
 
   ipcMain.handle('media:open-streaming-service', (_event, id) =>
-    openStreamingService(id)
+    autoMouse.open(() => openStreamingService(id))
   )
   ipcMain.handle('media:open-jellyfin', (_event, url) =>
-    openJellyfin(url)
+    autoMouse.open(() => openJellyfin(url))
   )
   ipcMain.handle('media:jellyfin-player-status', () => getJellyfinPlayerStatus())
   ipcMain.handle('media:install-jellyfin-desktop', () => installJellyfinDesktop())
@@ -335,7 +380,7 @@ app.whenReady().then(async () => {
   ipcMain.handle('media:install-spotify', () => installSpotify())
   ipcMain.handle('social:discord-status', () => getDiscordStatus())
   ipcMain.handle('social:discord-install', () => installDiscord())
-  ipcMain.handle('social:discord-launch', () => launchDiscord())
+  ipcMain.handle('social:discord-launch', () => autoMouse.open(() => launchDiscord()))
   ipcMain.handle('vpn:tailscale-status', () => tailscaleService.getStatus())
   ipcMain.handle('vpn:tailscale-install', () => tailscaleService.install())
   ipcMain.handle('vpn:tailscale-connect', () => tailscaleService.connect())
@@ -344,18 +389,55 @@ app.whenReady().then(async () => {
     discordBridge = createDiscordControllerBridge({
       isLauncherFocused: () =>
         Boolean(mainWindow && !mainWindow.isDestroyed() && mainWindow.isFocused()),
-      onMenu: restoreLauncherWindow,
+      onMenu() {
+        restoreLauncherWindow()
+        setTimeout(() => {
+          if (mainWindow && !mainWindow.isDestroyed()) {
+            console.info(JSON.stringify({ event: 'discord.return', focused: mainWindow.isFocused() }))
+          }
+        }, 400)
+      },
     })
 
     controller = startController({
-      onCommand(command) {
+      onAxis: (axis, value) => external.axis(axis, value),
+      onCommand(command, button) {
         if (activeGames.size) return
-        if (command === 'back' && closeActiveKiosk()) {
+        const focused = mainWindow && !mainWindow.isDestroyed() && mainWindow.isFocused()
+        if (shop.focused() && (button === 9 || (command === 'back' && !external.keyboardOpen()))) {
+          shop.close()
+          resetControllerInput()
           restoreLauncherWindow()
           return
         }
+        if (!focused && button === 9) {
+          resetControllerInput()
+          restoreLauncherWindow()
+          return
+        }
+        if (!focused && command === 'back' && !external.keyboardOpen() && closeActiveKiosk()) {
+          resetControllerInput()
+          restoreLauncherWindow()
+          return
+        }
+        if (!focused && (command === 'external' || external.active())) {
+          if (command === 'external') {
+            autoMouse.cancel()
+            inputGeneration++
+            controller?.resetInput()
+          }
+          external.command(command)
+          return
+        }
+        if (focused && (button === 4 || button === 5)) {
+          lastControllerInput = Date.now()
+          mainWindow.webContents.send('controller:command', button === 4 ? 'previousTab' : 'nextTab')
+          return
+        }
+        if (command === 'external' || command === 'enter') return
         if (mainWindow && !mainWindow.isDestroyed() && mainWindow.isVisible() && mainWindow.isFocused()) {
-          mainWindow.webContents.send('controller:command', command)
+          lastControllerInput = Date.now()
+          mainWindow.webContents.send('controller:command', button === 2 ? 'triangle' : command)
           return
         }
         const generation = inputGeneration
@@ -364,6 +446,8 @@ app.whenReady().then(async () => {
         })
       },
       onStatus(status) {
+        autoMouse.cancel()
+        external.stop()
         inputGeneration++
         console.info(JSON.stringify({ event: 'controller.status', status }))
         if (mainWindow && !mainWindow.isDestroyed()) {
@@ -373,8 +457,72 @@ app.whenReady().then(async () => {
     })
     ipcMain.handle('controller:get-status', () => controller.getStatus())
 
+    const readStorage = require('./services/storage.cjs').createStorageReader(require('./database/db.cjs').getDatabase())
+    const libraryDb = require('./database/db.cjs').getDatabase()
+    const inUse = libraryDb.prepare(`SELECT 1 FROM game_sessions WHERE status IN ('running','launching')
+      UNION ALL SELECT 1 FROM installations WHERE install_state IN ('installing','downloading') LIMIT 1`)
+    const libraries = require('./services/libraries.cjs').createLibraries(libraryDb,
+      require('./integrations/epic/legendary.cjs'), require('./integrations/gog/gog.cjs'),
+      () => Boolean(activeGames.size || queue.busy() || inUse.get()))
+    const steamStorage = require('./services/native-storage.cjs')
+    steamStorage.reconcile(libraryDb)
+    ipcMain.handle('games:storage', async () => {
+      const repairs = steamStorage.reconcile(libraryDb)
+      const report = await readStorage()
+      return { ...report, ...libraries.describe(), games: report.games.map(game =>
+        ({ ...game, needsVerification: repairs.has(game.sourceId) })) }
+    })
+    ipcMain.handle('steam:verify-files', (_event, sourceId) => {
+      if (!Number.isSafeInteger(sourceId) || libraries.moving() || activeGames.size || queue.busy() || inUse.get()) {
+        return { success: false, error: 'Wait for running games and downloads to finish.' }
+      }
+      return autoMouse.open(() => steamStorage.verify(libraryDb, sourceId))
+    })
+    ipcMain.handle('games:store-library', (_event, store, id) => libraries.selectStore(store, id))
+    ipcMain.handle('games:default-library', (_event, id) => libraries.select(id))
+    ipcMain.handle('games:move', async (_event, sourceId, id) => {
+      if (!Number.isSafeInteger(sourceId) || typeof id !== 'string') throw Error('Invalid move')
+      const result = await libraries.move(sourceId, id)
+      if (result.success && mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('library:changed')
+      return result
+    })
+    const quick = require('./services/quick-settings.cjs').createQuickSettings(
+      () => Boolean(activeGames.size || libraries.moving() || queue.busy() || inUse.get()))
+    ipcMain.handle('quick:read', () => quick.snapshot())
+    ipcMain.handle('quick:apply', (event, action, value) => {
+      if (event.senderFrame !== mainWindow?.webContents.mainFrame || !mainWindow.isFocused()) {
+        throw new Error('Focus FinalForm to change settings.')
+      }
+      return quick.apply(action, value)
+    })
+    ipcMain.handle('store:browse', (event, store) => {
+      if (event.sender !== mainWindow?.webContents) throw new Error('Launcher required')
+      // Arm controller mouse mode as soon as the window opens, before the network responds.
+      return autoMouse.open(() => shop.open(store, mainWindow.getBounds()))
+        .then(({ loading }) => loading)
+    })
+    ipcMain.handle('steam:settings', () => autoMouse.open(() => require('./installers/steam.cjs').openSteamSettings()))
+
     ipcMain.handle('games:getAll', () => {
       return getGames()
+    })
+
+    const galleries = new Map()
+    ipcMain.handle('games:screenshots', async (_event, id) => {
+      if (!Number.isSafeInteger(id)) return []
+      const source = libraryDb.prepare("SELECT store_game_id AS app FROM game_sources WHERE game_id=? AND owned=1 AND store='steam'").get(id)
+      if (!source || !/^[1-9]\d*$/.test(source.app)) return []
+      if (galleries.has(source.app)) return galleries.get(source.app)
+      try {
+        const response = await fetch('https://store.steampowered.com/api/appdetails?filters=screenshots&appids=' + source.app,
+          { signal: AbortSignal.timeout(7000) })
+        if (!response.ok) return []
+        const payload = await response.json()
+        const urls = (payload[source.app]?.data?.screenshots ?? []).map(shot => shot.path_full)
+          .filter(url => /^https:\/\/[a-z0-9.-]+\.(steamstatic\.com|akamaihd\.net)\//i.test(url)).slice(0, 4)
+        galleries.set(source.app, urls)
+        return urls
+      } catch { return [] }
     })
 
     ipcMain.handle('games:getDetails', (_event, gameId) => {
@@ -404,10 +552,12 @@ app.whenReady().then(async () => {
         )
 
         if (steamSource) {
-          return getSteamGridArtworkOptions(
-            steamSource.store_game_id,
-            12
-          )
+          try {
+            const options = await getSteamGridArtworkOptions(steamSource.store_game_id, 12)
+            if (options.artwork.length) return options
+          } catch (error) {
+            if (error.message !== 'SteamGridDB HTTP 404') throw error
+          }
         }
 
         return getSteamGridArtworkOptionsByName(
@@ -456,6 +606,8 @@ app.whenReady().then(async () => {
         throw new Error('Invalid game ID')
       }
 
+      if (libraries.moving()) return { success: false, error: 'Game move in progress' }
+      if (queue.updatingGame(gameId)) return { success: false, error: 'Game update in progress' }
       return launchGame(gameId, {
         onStarted: () => {
           activeGames.add(gameId)
@@ -497,7 +649,8 @@ app.whenReady().then(async () => {
           )
         }
 
-        return installGame(gameId, sourceId)
+        if (libraries.moving()) return { success: false, error: 'Game move in progress' }
+        return autoMouse.open(() => installGame(gameId, sourceId), isHandoff)
       }
     )
 
@@ -505,7 +658,9 @@ app.whenReady().then(async () => {
       if (!Number.isInteger(gameId) || (sourceId !== undefined && !Number.isInteger(sourceId))) {
         throw new Error('Invalid game or source')
       }
-      return uninstallGame(gameId, sourceId)
+      if (libraries.moving()) return { success: false, error: 'Game move in progress' }
+      if (queue.updatingGame(gameId)) return { success: false, error: 'Game update in progress' }
+      return autoMouse.open(() => uninstallGame(gameId, sourceId), isHandoff)
     })
 
     ipcMain.handle('games:check-removal', (_event, gameId, sourceId) => {
@@ -530,8 +685,55 @@ app.whenReady().then(async () => {
       }
     )
 
+    const updates = require('./services/steam-updates.cjs').createSteamUpdates()
+    const queue = require('./services/update-queue.cjs').createUpdateQueue({
+      moving: libraries.moving, steam: updates,
+      check: require('./services/store-updates.cjs').createStoreChecks(),
+      openEa: () => autoMouse.open(() => eaApp.openEaApp('origin2://library/open')),
+      idle: () => Boolean(!inUse.get() && !libraries.moving() && mainWindow?.isFocused() && !activeGames.size),
+      canOpenEa: () => Date.now() - lastControllerInput >= 30000 &&
+        require('electron').powerMonitor.getSystemIdleTime() >= 30,
+      notify: () => {
+        if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('library:changed')
+      },
+    })
+    const installs = require('./services/install-queue.cjs').createInstallQueue({
+      db: libraryDb,
+      start: (gameId, sourceId) => autoMouse.open(() => installGame(gameId, sourceId), isHandoff),
+      blocked: () => libraries.moving() || queue.busy() || activeGames.size > 0 || !mainWindow?.isFocused() ||
+        updates.snapshot().updates.some(item => ['Updating', 'Requested'].includes(item.state)),
+    })
+    ipcMain.handle('installs:queue', () => installs.snapshot())
+    ipcMain.handle('installs:change', (_event, action, id) => installs.change(action, id))
+    const installTimer = setInterval(() => {
+      installs.tick().catch(() => console.warn('Could not start queued installation'))
+    }, 3000)
+    app.once('before-quit', () => clearInterval(installTimer))
+    const checkUpdates = () => queue.tick().catch(() => console.warn('Update check unavailable'))
+    const updateTimer = setInterval(checkUpdates, 30000)
+    app.once('before-quit', () => clearInterval(updateTimer))
+    ipcMain.handle('stores:updates', (_event, force) => queue.snapshot(force === true))
+    ipcMain.handle('stores:update-game', (_event, id) => libraries.moving() ? { success: false, reason: 'busy' } : queue.request(id))
+    ipcMain.handle('updates:settings', () => queue.settings())
+    ipcMain.handle('updates:cycle', (_event, key) => queue.cycleSetting(key))
+    const { createSampler } = require('./services/transfer-stats.cjs')
+    const installRates = createSampler()
+    const patchRates = createSampler()
+    ipcMain.handle('steam:updates', () => {
+      const snapshot = updates.snapshot()
+      return { ...snapshot, updates: patchRates(snapshot.updates) }
+    })
+    ipcMain.handle('steam:update-game', (_event, id) => (libraries.moving() || queue.busy()) ? { success: false, reason: 'busy' } : updates.request(id))
+    ipcMain.handle('updates:set-auto', (_event, value) => {
+      const enabled = updates.setEnabled(value)
+      if (enabled) void checkUpdates()
+      return enabled
+    })
+    ipcMain.handle('steam:open-downloads', () =>
+      autoMouse.open(() => require('./installers/steam.cjs').openSteamDownloads()))
+
     ipcMain.handle('games:download-tasks', async () =>
-      getDownloadTasks()
+      installRates(await getDownloadTasks())
     )
 
     ipcMain.handle('games:cancel-install', (_event, gameId, sourceId) => {
@@ -651,7 +853,7 @@ app.whenReady().then(async () => {
         return { success: false, error: error.message }
       }
     })
-    ipcMain.handle('ea:open-app', () => eaApp.openEaApp())
+    ipcMain.handle('ea:open-app', () => autoMouse.open(() => eaApp.openEaApp()))
     ipcMain.handle('ea:set-play-member', (_event, enabled) =>
       eaService.setEaPlayEnabled(enabled === true)
     )
@@ -759,12 +961,9 @@ function restoreLauncherWindow() {
     return
   }
 
+  if (mainWindow.isMinimized()) mainWindow.restore()
   mainWindow.show()
-
-  if (mainWindow.isMinimized()) {
-    mainWindow.restore()
-  }
-
+  mainWindow.moveTop()
   mainWindow.focus()
 }
 
@@ -783,6 +982,8 @@ app.on('window-all-closed', () => {
 
 app.on('before-quit', () => {
   inputGeneration++
+  external.stop()
+  autoMouse.cancel()
   controller?.stop()
   discordBridge?.stop()
   closeAllKiosks()

@@ -226,7 +226,7 @@ function scanInstalledGames(prefix = getPrefixPath()) {
       continue
     }
     for (const entry of entries) {
-      if (!entry.isDirectory()) continue
+      if (!entry.isDirectory() && !(entry.isSymbolicLink() && root === 'Program Files/EA Games')) continue
       const installPath = path.join(rootPath, entry.name)
       let xml
       try {
@@ -252,7 +252,56 @@ function isEaGameRunning(executable, execFileImpl = execFile) {
   })
 }
 
+// Only use EA's known per-game cleanup command. Never execute registry text.
+function registeredCleanup(installPath, prefix = getPrefixPath()) {
+  if (!installPath) return null
+  const name = path.basename(installPath)
+  if (!/^[\w.-][\w .-]*$/.test(name) || name.endsWith('.') || name.endsWith(' ')) return null
+  const drive = path.join(prefix, 'drive_c')
+  const relative = path.join('Program Files', 'EA Games', name)
+  if (path.join(drive, relative) !== installPath) return null
+  const tool = path.join('Program Files', 'Common Files', 'EAInstaller', name, 'Cleanup.exe')
+  const executable = path.join(drive, tool)
+  const windows = file => 'C:\\' + file.split(path.sep).join('\\')
+  const location = '"InstallLocation"=' + JSON.stringify(windows(relative) + '\\')
+  const command = '"UninstallString"=' + JSON.stringify('"' + windows(tool) + '" uninstall_game -autologging')
+  try {
+    if (!fs.statSync(executable).isFile() || fs.realpathSync(executable) !== path.join(fs.realpathSync(drive), tool)) return null
+    const registry = fs.readFileSync(path.join(prefix, 'system.reg'), 'utf8')
+    for (const section of registry.split(/\n(?=\[)/)) {
+      const [header, ...lines] = section.split(/\r?\n/)
+      if (header.includes('\\\\CurrentVersion\\\\Uninstall\\\\') &&
+          lines.includes(location) && lines.includes(command)) return executable
+    }
+  } catch {
+    // Older installations may only support removal through EA Desktop.
+  }
+  return null
+}
+
+async function uninstallEa(source) {
+  const game = scanInstalledGames().find(item => item.installPath === source.install_path &&
+    item.contentIds.includes(String(source.store_game_id)))
+  const cleanup = game && registeredCleanup(game.installPath)
+  if (!cleanup || !game.executable) {
+    const result = await openEaApp('origin2://library/open')
+    return result.success ? { success: true, handedOff: true } : result
+  }
+  if (await isEaGameRunning(game.executable)) {
+    return { success: false, error: 'Close the EA game before uninstalling.' }
+  }
+  try {
+    await runWine(['wine', cleanup, 'uninstall_game', '-autologging'])
+    return { success: true }
+  } catch {
+    return { success: false, error: 'EA cleanup failed' }
+  }
+}
+
 module.exports = {
+  getPrefixPath,
+  registeredCleanup,
+  uninstallEa,
   findEaAppExecutable,
   getEaAppStatus,
   installEaApp,

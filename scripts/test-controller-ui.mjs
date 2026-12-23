@@ -1,4 +1,4 @@
-import { nextIndex } from '../src/navigation.ts'
+import { nextIndex, controlIndex } from '../src/navigation.ts'
 // Run after npm run build. Only expose the built client and test harness on loopback.
 import { createServer } from 'node:http'
 import { readFileSync } from 'node:fs'
@@ -19,7 +19,7 @@ const server = createServer((req, res) => {
     : /^\/assets\/[a-zA-Z0-9_.-]+$/.test(url) ? 'dist' + url : null
   if (!file) return res.writeHead(404).end()
   res.setHeader('Content-Type', file.endsWith('.css') ? 'text/css' : file.endsWith('.js') ? 'text/javascript' : 'image/png')
-  res.end(url === '/audit.js' ? nextIndex.toString() + '\n' + readFileSync(file, 'utf8') : readFileSync(file))
+  res.end(url === '/audit.js' ? nextIndex.toString() + '\n' + controlIndex.toString() + '\n' + readFileSync(file, 'utf8') : readFileSync(file))
 })
 try {
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve))

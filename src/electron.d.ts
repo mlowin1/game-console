@@ -1,9 +1,34 @@
 export {}
 
 declare global {
+  type QuickStatus = {
+    volume: number | null
+    muted: boolean
+    outputs: { id: string; label: string; active: boolean }[]
+    network: string[]
+    mode: string
+    modes: string[]
+    battery: number | null
+  }
+
+  type InstallLocation = { id: string; label: string }
+  type LibrarySettings = {
+    locations: InstallLocation[]
+    defaultId: string
+    steamLocations: InstallLocation[]
+    steamDefault: string
+    eaDefault: string
+  }
+  type StorageReport = LibrarySettings & {
+    primary: string
+    drives: { mount: string; total: number; used: number; available: number }[]
+    games: { id: number; title: string; sourceId: number; store: string; libraryId?: string; needsVerification?: boolean; mount: string | null; bytes: number | null }[]
+  }
+
   type ControllerStatus = 'searching' | 'connected' | 'disconnected' | 'unsupported' | 'denied'
 
   type ControllerCommand =
+    | 'triangle'
     | 'up'
     | 'down'
     | 'left'
@@ -12,6 +37,8 @@ declare global {
     | 'back'
     | 'menu'
     | 'secondary'
+    | 'previousTab'
+    | 'nextTab'
 
   type InstallState =
     | 'not_installed'
@@ -91,7 +118,36 @@ declare global {
     error?: string
   }
 
-  interface DownloadTask {
+  interface TransferStats {
+    bytesPerSecond?: number
+    etaSeconds?: number
+  }
+
+  interface StoreCheck {
+    store: 'epic' | 'ea' | 'gog'
+    checked: number
+    total: number
+    reportedAt: number | null
+    updates: (TransferStats & { id: number; sourceId: number; title: string; store: StoreCheck['store']; state: string; progress?: number })[]
+  }
+
+  interface SteamUpdate extends TransferStats {
+    state: 'Updating' | 'Requested' | 'Paused' | 'Update pending' | 'Not started'
+    id: number
+    title: string
+    appId: string
+    paused: boolean
+    downloadedBytes: number
+    totalBytes: number
+  }
+
+  type QueueAction = 'add' | 'remove' | 'first' | 'start' | 'pause'
+  interface InstallQueue {
+    running: boolean
+    items: { gameId: number; sourceId: number; store: string; title: string }[]
+  }
+
+  interface DownloadTask extends TransferStats {
     game_id: number
     title: string
     cover_image: string | null
@@ -212,9 +268,19 @@ declare global {
 
   interface Window {
     launcher: {
+      quickStatus: () => Promise<QuickStatus>
+      changeQuick: (action: string, value?: string | number) => Promise<QuickStatus>
       platform: string
       version: string
 
+      setStoreLibrary: (store: 'ea' | 'steam', id: string) => Promise<LibrarySettings>
+      setDefaultLibrary: (id: string) => Promise<LibrarySettings>
+      verifySteamFiles: (sourceId: number) => Promise<{ success: boolean; error?: string }>
+      moveGame: (sourceId: number, id: string) => Promise<{ success: boolean; needsVerification?: boolean; verified?: boolean; verificationPending?: boolean; error?: string }>
+      browseStore: (store: 'steam' | 'epic' | 'gog' | 'ea') => Promise<void>
+      openSteamSettings: () => Promise<{ success: boolean; error?: string }>
+      getStorage: () => Promise<StorageReport>
+      getScreenshots: (gameId: number) => Promise<string[]>
       getGames: () =>
         Promise<Game[]>
 
@@ -279,6 +345,16 @@ declare global {
         error?: string
       }>
 
+      updateSteamGame: (id: string) => Promise<{ success: boolean; reason?: string }>
+      getUpdateSettings: () => Promise<{ label: string; allowed: boolean; reduced: boolean }>
+      cycleUpdateSetting: (key: 'window' | 'reduced') => Promise<{ label: string; allowed: boolean; reduced: boolean }>
+      setAutomaticUpdates: (enabled: boolean) => Promise<boolean>
+      updateStoreGame: (sourceId: number) => Promise<{ success: boolean; reason?: string; handedOff?: boolean }>
+      getStoreUpdates: (force: boolean) => Promise<StoreCheck[]>
+      getSteamUpdates: () => Promise<{ automatic: boolean; updates: SteamUpdate[]; unavailable: boolean }>
+      openSteamDownloads: () => Promise<{ success: boolean; error?: string }>
+      getInstallQueue: () => Promise<InstallQueue>
+      changeInstallQueue: (action: QueueAction, id?: number) => Promise<InstallQueue>
       getDownloadTasks: () => Promise<DownloadTask[]>
 
       cancelGameInstall: (gameId: number, sourceId?: number) => Promise<{
