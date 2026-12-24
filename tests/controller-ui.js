@@ -128,7 +128,14 @@ window.launcher = new Proxy({
   setStoreLibrary: async (store, id) => ({ [store + 'Default']: id }),
   getStorage: async () => ({ steamDefault: 'auto', steamLocations: [{ id: 'steam:test', label: 'Steam test' }], eaDefault: 'home', defaultId: 'home', locations: [{ id: 'home', label: 'Home' }, { id: 'local', label: 'Local' }], primary: '/', drives: [{ mount: '/', total: 8e9, used: 5e9, available: 2e9 }],
     games: [{ id: 2, sourceId: 2, store: 'steam', title: 'Repair fixture', bytes: 2000, needsVerification: true }, { id: 2, sourceId: 202, libraryId: 'home', title: 'Example 1', store: 'gog', mount: '/', bytes: 1e9 }] }),
-  browseStore: async id => storesOpened.push(id),
+  browseStore: async (id,key) => storesOpened.push(key ?? id),
+  gameLanguage: async (value='english')=>value,
+  gameInfo: async ()=>({description:'English test description',download:1073741824,installed:2147483648}),
+  discover: async ()=>{
+    const games=Array.from({length:9},(_,id)=>({id:id+500,title:'Discovery '+id,price:10,discount:50,reason:'Because you played Example'}))
+    return {time:Date.now(),picks:games,deals:games,popular:games,fresh:games}
+  },
+  comparePrices: async ()=>({checked:Date.now(),offers:[{name:'GOG',price:8,store:'gog',key:'test-offer',via:'GOG'},{name:'Steam',price:10,store:'steam',key:'second',via:'Steam'}]}),
   openEaApp: async () => {
     storesOpened.push('native-ea')
     return { success: storesOpened.filter(id => id === 'native-ea').length === 1 }
@@ -211,7 +218,7 @@ function auditControls() {
     for (const dir of ['up', 'down', 'left', 'right']) queue.push(controlIndex(controls, rects, index, dir))
   }
   controls.forEach((el, i) => {
-    if (!visited.has(i)) gaps.add(el.className + '/' + el.textContent.trim().slice(0, 15))
+    if (!visited.has(i)) gaps.add((el.closest('[data-provider]')?.dataset.provider || '')+el.className + '/' + el.textContent.trim().slice(0, 15))
   })
 }
 
@@ -434,6 +441,13 @@ window.addEventListener('load', async () => {
     await send('select')
     await pause(40)
     assert(active().textContent.includes('Retry'), 'Retry missing')
+    const page=document.querySelector('.hub-details'), focusedButton=active()
+    assert(page.textContent.includes('English test description') && page.textContent.includes('GB'), 'Localized information and size')
+    page.scrollTop=0
+    await send('scrollDown')
+    assert(page.scrollTop>0 && active()===focusedButton,'Free scroll without losing focus')
+    await send('scrollUp')
+    assert(page.scrollTop===0,'Free scroll back')
     await pick('.manage-game')
     await pick('.change-artwork-button')
     await pick('.artwork-footer button', 'Use Default')
@@ -613,6 +627,8 @@ window.addEventListener('load', async () => {
         await pick('[data-sound-level]')
         assert(notes > mutedAt, 'Unmute preview')
         assert(localStorage.getItem('finalform.sound') === '1', 'Restore low volume')
+        await pick('[data-language]')
+        assert(active().textContent.includes('Français'),'Description language')
         await pick('.hub-nav-item', 'Home')
         assert(document.querySelector('.game-rail button').offsetWidth < normalWidth, 'Compact cards')
         await send('menu')
@@ -640,6 +656,12 @@ window.addEventListener('load', async () => {
         assert(storesOpened.join() === 'steam,epic,gog,native-ea', 'Store handoff')
         await pick('.destination-tile.ea')
         assert(storesOpened.slice(-2).join() === 'native-ea,ea', 'EA website fallback')
+        await pick('.shop-shelf .shop-card')
+        await pick('.offer-row')
+        assert(storesOpened.at(-1)==='test-offer','Open selected offer')
+        await send('back')
+        await pause(40)
+        assert(active().matches('.shop-card'),'Return to store card')
       }
     }
     assert(document.querySelector('.download-task .install-progress small')?.textContent.includes('2.0 MB/s · About 2m left'), 'Live speed and time')

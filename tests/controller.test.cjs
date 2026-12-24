@@ -177,3 +177,15 @@ test('the overlay chord requires Create held before a fresh Options press', t =>
     stream.emit('data', event(1, button, value))
   assert.deepEqual(calls, [[9,false],[8,false],[9,true],[9,false]])
 })
+
+test('DualSense right stick scrolls, repeats and stops at neutral',t=>{
+  const {streams:[stream],commands}=setup(t)
+  stream.emit('open')
+  stream.emit('data',event(2,4,3000))
+  stream.emit('data',event(2,4,22000))
+  t.mock.timers.tick(300)
+  stream.emit('data',event(2,4,0))
+  t.mock.timers.tick(800)
+  stream.emit('data',event(2,4,-16000))
+  assert.deepEqual(commands,['scrollDown','scrollDown','scrollUp'])
+})

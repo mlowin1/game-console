@@ -1,8 +1,8 @@
 type Direction = 'up' | 'down' | 'left' | 'right'
 type Rect = Pick<DOMRect, 'left' | 'top' | 'width' | 'height'>
 
-// Prefer the same row or column over a nearby diagonal. When no controls
-// line up, fall back to the nearest control in the requested half-plane.
+// Move one row at a time, even when a short row sits far to one side.
+// Compare edges so a tall card cannot hide a shorter neighbor.
 export function nextIndex(rects: Rect[], index: number, direction: Direction | 'secondary') {
   if (!rects.length) return -1
   if (!rects[index]) return 0
@@ -10,6 +10,19 @@ export function nextIndex(rects: Rect[], index: number, direction: Direction | '
   const horizontal = direction === 'left' || direction === 'right'
   const sign = direction === 'left' || direction === 'up' ? -1 : 1
   const origin = rects[index]
+  if (!horizontal) {
+    const edge = sign > 0 ? origin.top + origin.height : -origin.top
+    const candidates = rects.map((rect, i) => ({
+      i, gap: (sign > 0 ? rect.top : -rect.top - rect.height) - edge,
+      offset: Math.abs(rect.left + rect.width / 2 - origin.left - origin.width / 2),
+      width: rect.width,
+    })).filter(item => item.i !== index && item.gap >= -3)
+    const nearest = Math.min(...candidates.map(item => item.gap))
+    const row = candidates.filter(item => item.gap <= nearest + 10)
+    const rank = (item: typeof row[number]) => Math.max(0, item.offset - item.width / 2) + item.offset * 0.01
+    if (row.length) return row.sort((a,b) => rank(a) - rank(b))[0].i
+    return index
+  }
   let best = index
   let score = Infinity
   rects.forEach((rect, i) => {
@@ -55,10 +68,43 @@ export function controlIndex(controls: HTMLElement[], rects: Rect[], index: numb
       return controls.indexOf(grid.lastElementChild as HTMLElement)
     return index
   }
+  const provider=current?.closest('[data-provider]')
+  if (provider && (direction==='up' || direction==='down')) {
+    const step=direction==='up'?-1:1
+    for(let i=index+step; controls[i]; i+=step) {
+      if(provider.contains(controls[i])) continue
+      if(controls[i].closest('[data-provider]')) return i
+      break
+    }
+  }
+  const shelf = current?.closest('.shop-shelf')
+  if (shelf && (direction==='up' || direction==='down')) {
+    const shelves = Array.from(document.querySelectorAll('.shop-shelf'))
+    const other = shelves[shelves.indexOf(shelf)+(direction==='up'?-1:1)]
+    if (!other) return controls.findIndex(el=>el.matches(direction==='up'?'.shop-spot':'.destination-tile'))
+    const column = Array.prototype.indexOf.call(shelf.children,current)
+    return controls.indexOf((other.children[column] || other.lastElementChild) as HTMLElement)
+  }
+  const line = current?.closest('.hub-topbar, .patch-entry, .details-actions, .service-card, .shop-shelf')
+  if (line && (direction === 'left' || direction === 'right')) {
+    const adjacent = index + (direction === 'right' ? 1 : -1)
+    if (controls[adjacent] && line.contains(controls[adjacent])) return adjacent
+  }
   const selector = controls[index]?.getAttribute('data-pad-' + direction)
   if (selector) {
     const target = controls.findIndex(el => el.matches(selector))
     if (target >= 0) return target
+  }
+  if (direction === 'up' || direction === 'down') {
+    const pane = current?.closest('.settings-panel,.settings-tabs')
+    if (pane) {
+      const lane = controls.map((_,i) => i).filter(i => pane.contains(controls[i]))
+      const to = lane[nextIndex(lane.map(i => rects[i]), lane.indexOf(index), direction)]
+      if (to !== index) return to
+      if (direction === 'down') return index
+      const back = controls.findIndex(el => el.matches(pane.matches('.settings-panel') ? '.settings-tab.active' : '.hub-nav-item.active'))
+      if (back >= 0) return back
+    }
   }
   return nextIndex(rects, index, direction)
 }
@@ -99,4 +145,28 @@ export function editDraft({ text, cursor }: Draft, key: string, maxLength: numbe
 
 export function editText(text: string, key: string, maxLength: number) {
   return editDraft({ text, cursor: text.length }, key, maxLength).text
+}
+
+// Free scrolling reaches text below the final focusable control. A modal
+// owns scrolling until dismissed, even when its contents fit on screen.
+export function scrollPage(down: boolean) {
+  const dialog = document.querySelector<HTMLElement>('[role="dialog"]')
+  const root = dialog ?? document.querySelector<HTMLElement>('.hub-details, .hub-page')
+  if (!root) return
+  const focused = document.activeElement
+  const targets: HTMLElement[] = []
+  if (focused && root.contains(focused)) {
+    let node = focused.parentElement
+    while (node && node !== root && root.contains(node)) {
+      targets.push(node)
+      node = node.parentElement
+    }
+  }
+  targets.push(root)
+  for (const node of targets) {
+    if (!/auto|scroll/.test(getComputedStyle(node).overflowY)) continue
+    if (down ? node.scrollHeight <= node.clientHeight + node.scrollTop + 1 : node.scrollTop < 1) continue
+    node.scrollBy({top:(down ? 1 : -1)*Math.max(45,node.clientHeight*.14),behavior:'instant'})
+    break
+  }
 }

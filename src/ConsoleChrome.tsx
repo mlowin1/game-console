@@ -28,7 +28,10 @@ export function Backdrop({ game }: { game: Pick<Game, 'hero_image' | 'cover_imag
 export function Cover({ game }: { game: Game }) {
   const [failed, setFailed] = useState('')
   return game.cover_image && game.cover_image !== failed
-    ? <img src={game.cover_image} loading="lazy" alt="" onError={() => setFailed(game.cover_image!)} />
+    ? <img src={game.cover_image} loading="lazy" alt="" onLoad={event => {
+        const image = event.currentTarget
+        image.classList.toggle('fit-cover', Math.abs(image.naturalWidth / image.naturalHeight - 2/3) > .1)
+      }} onError={() => setFailed(game.cover_image!)} />
     : <span className="art-placeholder" style={{ background: `linear-gradient(145deg,hsl(${(game.id * 37) % 360} 55% 36%), #071229)` }}>{game.title}</span>
 }
 

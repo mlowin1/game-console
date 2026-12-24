@@ -140,7 +140,14 @@ const {
 )
 
 const mediaWindows = require('./services/media-windows.cjs').createMediaWindows(BrowserWindow)
-const shop = require('./services/shop.cjs').createShop(BrowserWindow)
+const {createShop,epicLogin,showSteamStore} = require('./services/shop.cjs')
+const shop = createShop(BrowserWindow,epicLogin,(win,url)=>
+  require('./services/gog-store.cjs').openGogStore(win,url,gogService,
+    require('./integrations/gog/gog.cjs'), parent=>require('electron').dialog.showMessageBox(parent,{
+      type:'warning',message:'GOG is signed in to a different account.',
+      detail:'Sign out on GOG’s website and reopen the store with your linked account.',
+      buttons:['View GOG account']
+    })))
 let mainWindow = null
 const { createExternalControls, createAutoMouse } = require('./services/external-controls.cjs')
 const external = createExternalControls()
@@ -412,6 +419,11 @@ app.whenReady().then(async () => {
       onAxis: (axis, value) => external.axis(axis, value),
       onCommand(command, button, chord) {
         powerPolicy?.reset()
+        if (command === 'scrollUp' || command === 'scrollDown') {
+          if (!activeGames.size && mainWindow && !mainWindow.isDestroyed() && mainWindow.isFocused())
+            mainWindow.webContents.send('controller:command',command)
+          return
+        }
         if (gameOverlay?.command(command, chord)) return
         if (activeGames.size) return
         const focused = mainWindow && !mainWindow.isDestroyed() && mainWindow.isFocused()
@@ -625,11 +637,37 @@ app.whenReady().then(async () => {
         ...status, session, vmware, power: await quick.capabilities(), powerBusy: powerBusy(),
       }))
     })
-    ipcMain.handle('store:browse', (event, store) => {
-      if (event.sender !== mainWindow?.webContents) throw new Error('Launcher required')
-      // Arm controller mouse mode as soon as the window opens, before the network responds.
-      return autoMouse.open(() => shop.open(store, mainWindow.getBounds()))
-        .then(({ loading }) => loading)
+    const discovery = require('./services/discovery.cjs').createDiscovery(libraryDb)
+    const info = require('./services/game-info.cjs')
+    function launcher(event) {
+      if (!mainWindow || event.senderFrame !== mainWindow.webContents.mainFrame) throw Error('Launcher required')
+    }
+    ipcMain.handle('games:language',(event,value)=>{
+      launcher(event)
+      if (value !== undefined) info.setLocale(libraryDb,value)
+      return info.locale(libraryDb)
+    })
+    ipcMain.handle('games:info',(event,id)=>{
+      launcher(event)
+      if (!Number.isSafeInteger(id)) throw Error('Invalid edition')
+      return info.gameInfo(libraryDb,id)
+    })
+    ipcMain.handle('store:discover',(event,force)=>{launcher(event);return discovery.catalog(force===true)})
+    ipcMain.handle('store:compare',(event,id)=>{launcher(event);return discovery.compare(id)})
+    ipcMain.handle('store:browse', async (event,store,key) => {
+      launcher(event)
+      const offer = key ? discovery.resolve(key) : undefined
+      if (offer && offer.store !== store) throw Error('Offer changed')
+      if (store === 'steam' && (!offer || offer.via==='Steam')) {
+        const generation = inputGeneration
+        const shown = await showSteamStore({
+          launch: () => autoMouse.open(() => require('./installers/steam.cjs').openStore(offer?.id)),
+          raise: raiseWindow,
+          waiting: () => generation === inputGeneration && focused() && !activeGames.size,
+        })
+        if (shown || generation !== inputGeneration || !focused()) return
+      }
+      return autoMouse.open(() => shop.open(store, mainWindow.getBounds(), offer)).then(({loading})=>loading)
     })
     ipcMain.handle('steam:settings', () => autoMouse.open(() => require('./installers/steam.cjs').openSteamSettings()))
 
@@ -1096,7 +1134,11 @@ app.whenReady().then(async () => {
       }
     })
 
-    ipcMain.handle('gog:disconnect', () => gogService.disconnectGog())
+    ipcMain.handle('gog:disconnect', async () => {
+      const result=gogService.disconnectGog()
+      await require('electron').session.fromPartition('persist:finalform-gog-login').clearStorageData()
+      return result
+    })
 
     ipcMain.handle('epic:status', async () => {
       return await getEpicConnectionStatus()
@@ -1165,7 +1207,46 @@ app.whenReady().then(async () => {
     )
 
   createWindow()
-  void syncStartupLibraryInBackground()
+  const notifyLibrary = () => {
+    if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('library:changed')
+  }
+  let starting = true
+  const refresh = require('./services/library-refresh.cjs').createRefresh({
+    busy:()=>starting || checking() || activeGames.size || queue.busy() || installs.busy() || libraries.moving() || inUse.get(),
+    providers:{
+      steam:async()=>process.env.STEAM_WEB_API_KEY && process.env.STEAM_ID &&
+        importOwnedSteamGames(await getOwnedSteamGames(),{additionsOnly:true}),
+      epic:async()=>(await getEpicConnectionStatus()).connected && syncEpic({additionsOnly:true}),
+      gog:()=>gogService.getGogConnectionStatus().connected && gogService.syncGog({additionsOnly:true}),
+      ea:()=>eaService.getEaConnectionStatus().connected && eaService.syncEa(),
+    },
+    record:recordProviderSync,
+    count:store=>libraryDb.prepare('SELECT count(*) AS n FROM game_sources WHERE store=? AND owned=1').get(store).n,
+    changed(store) {
+      notifyLibrary()
+      void refreshSteamMetadata({store}).then(()=>{
+        notifyLibrary()
+        return info.fixArtwork(libraryDb,notifyLibrary,store)
+      }).catch(()=>{})
+      refreshCompatibilityInBackground()
+    }
+  })
+  let timer
+  let followup
+  const schedule = () => {
+    clearTimeout(timer)
+    timer=setTimeout(()=>void refresh(),2000)
+    clearTimeout(followup)
+    followup=setTimeout(()=>void refresh(),45000)
+  }
+  app.on('browser-window-focus', (_event,win)=>{if(win===mainWindow) schedule()})
+  const interval=setInterval(()=>void refresh(),5*60*1000)
+  app.once('before-quit',()=>{clearInterval(interval); clearTimeout(timer); clearTimeout(followup)})
+  void syncStartupLibraryInBackground().finally(()=>{
+    starting=false
+    void info.fixArtwork(libraryDb,notifyLibrary).catch(()=>{})
+    schedule()
+  })
 
 function restoreLauncherWindow(remap = false) {
   if (!mainWindow || mainWindow.isDestroyed()) {

@@ -54,6 +54,7 @@ function createInput(mapping, emit, onAxis) {
   const axes = new Map([
     [mapping.axes.leftStickX, ['left', 'right', 16000, 8000]],
     [mapping.axes.leftStickY, ['up', 'down', 16000, 8000]],
+    [mapping.axes.rightStickY, ['scrollUp', 'scrollDown', 12000, 8000]],
     [mapping.axes.dpadX, ['left', 'right', 1, 0]],
     [mapping.axes.dpadY, ['up', 'down', 1, 0]],
   ])

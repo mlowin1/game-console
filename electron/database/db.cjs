@@ -110,6 +110,12 @@ function initializeDatabase() {
       error TEXT
     );
 
+    CREATE TABLE IF NOT EXISTS game_facts (
+      source_id INTEGER REFERENCES game_sources(id) ON DELETE CASCADE,
+      language TEXT NOT NULL, payload TEXT NOT NULL, checked INTEGER NOT NULL,
+      PRIMARY KEY(source_id,language)
+    );
+
     CREATE TABLE IF NOT EXISTS app_settings (
       key TEXT PRIMARY KEY,
       value TEXT NOT NULL

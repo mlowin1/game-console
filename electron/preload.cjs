@@ -25,7 +25,11 @@ contextBridge.exposeInMainWorld('launcher', {
   },
   quickStatus: () => ipcRenderer.invoke('quick:read'),
   changeQuick: (action, value) => ipcRenderer.invoke('quick:apply', action, value),
-  browseStore: store => ipcRenderer.invoke('store:browse', store),
+  browseStore: (store,key) => ipcRenderer.invoke('store:browse',store,key),
+  discover: force => ipcRenderer.invoke('store:discover',force),
+  comparePrices: id => ipcRenderer.invoke('store:compare',id),
+  gameLanguage: value => ipcRenderer.invoke('games:language',value),
+  gameInfo: id => ipcRenderer.invoke('games:info',id),
   openSteamSettings: () => ipcRenderer.invoke('steam:settings'),
   getStorage: () => ipcRenderer.invoke('games:storage'),
   getGames: async () => {

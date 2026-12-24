@@ -111,7 +111,7 @@ async function getGameByName(name) {
     (game) =>
       String(game.name).trim().toLowerCase() ===
       normalizedName
-  ) ?? response.data[0]
+  ) ?? null
 }
 
 /*

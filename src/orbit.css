@@ -228,3 +228,5 @@
 @media (prefers-reduced-motion: reduce) {
   .hub-stage .hub-game-card { transition: none; transform: none !important }
 }
+.hub-game-art img.fit-cover, .social-activity img.fit-cover { object-fit: contain; background: radial-gradient(ellipse,#293953,#090f20); }
+.hub-game-card .hub-game-art { aspect-ratio: 2 / 3 }

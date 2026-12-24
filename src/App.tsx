@@ -1,10 +1,11 @@
+import { Discovery } from './Discovery'
 import { PlanFilters, PlanLabel, planMatch, type PlanFilter } from './WindowsPlan'
 import { GameSettings } from './GameSettings'
 import { CompatibilityFilters, CompatibilityReport, RatingBadge, ratingFor, ratings, type RatingFilter } from './Compatibility'
 import Runners from './Runners'
 import SoftwareUpdates from './SoftwareUpdates'
 import ControllerKeyboard from './ControllerKeyboard'
-import { controlsIn, focusControl, moveFocus } from './navigation'
+import { controlsIn, focusControl, moveFocus, scrollPage } from './navigation'
 import { recoveryFor, waitForRemoval, type Recovery } from './recovery'
 import {
   useEffect,
@@ -134,6 +135,9 @@ type StoreId = 'steam' | 'epic' | 'ea' | 'gog'
 
 const hasStore = (game: { stores: string }, store: StoreId) =>
   game.stores.split(',').includes(store)
+
+const descriptionLanguages:Record<string,string> = { english:'English',french:'Français',german:'Deutsch',spanish:'Español',italian:'Italiano',
+  brazilian:'Português (Brasil)',polish:'Polski',japanese:'日本語',koreana:'한국어',schinese:'简体中文',russian:'Русский' }
 
 const storeLabels: Record<StoreId, string> = {
   steam: 'Steam',
@@ -994,40 +998,26 @@ function App() {
     return () => window.removeEventListener('focus', refresh)
   }, [viewingStorage, repairPending])
 
-  const [installSizeBytes, setInstallSizeBytes] =
-    useState<number | null>(null)
-
-  useEffect(() => {
-    let cancelled = false
-    const gameId = selectedGame?.id
-    const installed = selectedGame?.sources.some(
-      (source) => source.install_state === 'installed'
-    )
-
-    if (gameId === undefined || !installed) {
-      Promise.resolve().then(() => {
-        if (!cancelled) setInstallSizeBytes(null)
+  const [language,setLanguage] = useState('english')
+  const [languageError,setLanguageError] = useState(false)
+  const [facts,setFacts] = useState<Record<number,GameInfo>>({})
+  const editions=selectedGame?.sources.map(s=>s.source_id+':'+s.install_state).join(',')
+  useEffect(()=>{
+    let live=true
+    window.launcher.gameLanguage().then(value=>{if(live && typeof value==='string')setLanguage(value)}).catch(()=>setLanguageError(true))
+    return ()=>{live=false}
+  },[])
+  useEffect(()=>{
+    let live=true
+    setFacts({})
+    for(const source of selectedGame?.sources ?? []) {
+      const id=source.source_id
+      window.launcher.gameInfo(id).catch(()=>({})).then(result=>{
+        if(live)setFacts(previous=>({...previous,[id]:result}))
       })
-      return () => { cancelled = true }
     }
-
-    const measured = storage?.games.find(row => row.sourceId === storageSource && row.id === gameId)
-    if (measured) {
-      setInstallSizeBytes(measured.bytes)
-      return
-    }
-    window.launcher.getGameInstallStatus(gameId)
-      .then((status) => {
-        if (!cancelled) {
-          setInstallSizeBytes(status.sizeOnDisk && status.sizeOnDisk > 0 ? status.sizeOnDisk : null)
-        }
-      })
-      .catch(() => {
-        if (!cancelled) setInstallSizeBytes(null)
-      })
-
-    return () => { cancelled = true }
-  }, [selectedGame, storage, storageSource])
+    return ()=>{live=false}
+  },[editions,language])
 
   useEffect(() => {
     if (keyboard || showInstallConfirm || showUninstallConfirm || restorePlayFor === null || runtimeStatus !== 'stopped' || actionState !== 'idle' || startingInstalls.includes(restorePlayFor)) return
@@ -1173,6 +1163,7 @@ function App() {
 
   const handleController = useEffectEvent((command: ControllerCommand) => {
     if (idlePower.activity()) return
+    if (command === 'scrollUp' || command === 'scrollDown') return scrollPage(command === 'scrollDown')
     const dialog = document.querySelector('[role="dialog"]')
     if (dialog?.matches('.pad-overlay')) {
       if (command === 'back') { dialog.querySelector<HTMLButtonElement>('.pad-heading button')?.click(); return }
@@ -1198,6 +1189,7 @@ function App() {
       return
     }
     if (command === 'back') {
+      if (dialog?.matches('.price-sheet')) {dialog.querySelector<HTMLButtonElement>('[data-close-prices]')?.click();return}
       if (keyboard) closeKeyboard()
       else if (showInstallConfirm) closeInstallConfirmation()
       else if (showUninstallConfirm) closeUninstallConfirmation()
@@ -1283,7 +1275,7 @@ function App() {
         return
       }
       const map: Record<string, ControllerCommand> = {
-        ArrowUp: 'up', ArrowDown: 'down', ArrowLeft: 'left', ArrowRight: 'right',
+        PageUp: 'scrollUp', PageDown: 'scrollDown', ArrowUp: 'up', ArrowDown: 'down', ArrowLeft: 'left', ArrowRight: 'right',
         Escape: 'back', Backspace: 'back', F2: 'menu',
       }
       if (!map[event.key]) return
@@ -1772,7 +1764,7 @@ function App() {
         </header>
         <footer className="orbit-hints">
           {preview && !selectedGame && <strong>{preview.title} · {ratings[ratingFor(preview, previewPlan?.target.store ?? libraryFilter)].label} · {(previewPlan?.installed ?? preview.installed) ? 'Installed' : 'Not installed'} · {(previewPlan?.target.store ?? preview.stores).split(',').filter(Boolean).map(storeLabel).join(' / ')}</strong>}
-          <span>Options  Quick settings</span><span>L1 / R1  Tabs</span><span>✕  Select</span><span>◯  Back</span>
+          {selectedGame && <span>Right stick  Scroll</span>}<span>Options  Quick settings</span><span>L1 / R1  Tabs</span><span>✕  Select</span><span>◯  Back</span>
         </footer>
       </>
     )
@@ -1886,6 +1878,10 @@ function App() {
           source.install_state === 'installed' && (storageSource === undefined || source.source_id === storageSource)
       )
 
+    const description = selectedGame.sources.map(s=>facts[s.source_id]?.description).find(Boolean)
+      || (selectedGame.sources.some(s=>!facts[s.source_id]) ? 'Loading description…' :
+        (language==='english' && selectedGame.description && !/[\u0400-\u04ff\u3040-\u30ff\u4e00-\u9fff]/.test(selectedGame.description)
+          ? selectedGame.description : 'Description unavailable in this language.'))
     const queued = installQueue.items.find(item => item.gameId === selectedGame.id)
     const gameTasks = activeDownloads.filter(task => task.game_id === selectedGame.id)
     const isInstalling = !installedSource && (gameTasks.length > 0 || startingInstalls.includes(selectedGame.id))
@@ -1938,8 +1934,7 @@ function App() {
                 </div>
 
                 <p className="description">
-                  {selectedGame.description ||
-                    'No description available.'}
+                  {description}
                 </p>
 
 
@@ -1948,6 +1943,20 @@ function App() {
           </div>
         </div>
 
+        {selectedGame.sources.map(source=>{
+          const data=facts[source.source_id]
+          const installed=source.install_state==='installed'
+          const transfer=gameTasks.find(task=>task.source_id===source.source_id)?.totalBytes
+          const download=transfer || data?.download
+          return <div key={source.source_id} className="game-footprint">
+            <strong>{storeLabel(source.store)}</strong>
+            {installed && <span>On disk · {data?.installed ? formatBytes(data.installed) : data ? 'Unavailable' : 'Measuring…'}</span>}
+            {download ? <span>{transfer ? 'Download' : data?.installer ? data.installer+' installer' : 'Estimated download'} · {formatBytes(download)}</span>
+              : !installed && <span>{data ? 'Download size unavailable' : 'Checking download size…'}</span>}
+            {!installed && data?.size && <span>Estimated install · {formatBytes(data.size)}</span>}
+            {data?.required && <span>Required space · {data.required}</span>}
+          </div>
+        })}
         <div className="details-actions">
           <button
             ref={playButtonRef}
@@ -2060,7 +2069,7 @@ function App() {
         <div className="details-body">
           <section className="details-card about-card">
             <h2>About this game</h2>
-            <p>{selectedGame.description || 'No description available.'}</p>
+            <p>{description}</p>
 
             <h3>Owned on</h3>
             <ul className="owned-list">
@@ -2097,12 +2106,6 @@ function App() {
                   <dt>Store</dt>
                   <dd>{storeLabel(installedSource.store)}</dd>
                 </div>
-                {installSizeBytes !== null && (
-                  <div>
-                    <dt>Install size</dt>
-                    <dd>{formatBytes(installSizeBytes)}</dd>
-                  </div>
-                )}
                 {installedSource.install_path && (
                   <div>
                     <dt>Location</dt>
@@ -3038,7 +3041,7 @@ function App() {
               <div className="setting-row">
                 <span className="setting-icon"><Gamepad2 size={18} /></span>
                 <div><strong>Controller navigation</strong>
-                  <p>{controllerReady ? 'L1 / R1 switch tabs · D-pad moves · Select opens or types · Back returns · Secondary cycles controls · Options opens Quick settings or returns from another app.'
+                  <p>{controllerReady ? 'L1 / R1 switch tabs · D-pad moves · Right stick scrolls · Select opens or types · Back returns · Secondary cycles controls · Options opens Quick settings or returns from another app.'
                     : controllerStatus === 'denied' ? 'Check joystick permissions for your Linux user. Retrying automatically.'
                     : controllerStatus === 'unsupported' ? 'No matching button layout. Connect a supported DualSense controller.'
                     : 'Connect a controller to resume navigation. FinalForm checks automatically.'}</p>
@@ -3070,6 +3073,16 @@ function App() {
                   onClick={feedback.toggleMotion}><span /></button>
               </div>
               <div className="setting-row"><span className="setting-icon"><Monitor size={18} /></span><div><strong>Display mode</strong><p>Designed for desktop and TV-sized displays.</p></div><span className="setting-value">Automatic</span></div>
+              <div className="setting-row"><span className="setting-icon"><Monitor size={18}/></span>
+                <div><strong>Game descriptions</strong><p>{languageError ? 'Could not save language. Try again.' : 'Choose the language for game details. Availability varies by publisher.'}</p></div>
+                <button data-controller-focus className="quiet-action" data-language data-pad-left=".settings-tab.active" onClick={async()=>{
+                  const list=Object.keys(descriptionLanguages)
+                  try {
+                    setLanguage(await window.launcher.gameLanguage(list[(list.indexOf(language)+1)%list.length]))
+                    setLanguageError(false)
+                  } catch {setLanguageError(true)}
+                }}>{descriptionLanguages[language]} ›</button>
+              </div>
             </div>
           )}
           {settingsTab === 'downloads' && (
@@ -3434,16 +3447,7 @@ function App() {
 
           {activeView === 'store' && (
             <>
-              {featuredGame && <Backdrop key={featuredGame.id} game={featuredGame} />}
-              <section className="orbit-hero store-feature">
-                <div className="orbit-eyebrow">{featuredGame ? 'Featured from your library' : 'Store'}</div>
-                <h1>{featuredGame?.title ?? 'Discover games'}</h1>
-                <div className="featured-actions">
-                  {featuredGame && <button className="primary-action" data-origin="store-feature" data-controller-focus
-                    onClick={() => openGame(featuredGame.id)}>▶  View game</button>}
-                  <button data-controller-focus onClick={() => navigateTo('account')}>Manage stores</button>
-                </div>
-              </section>
+              <Discovery manage={()=>navigateTo('account')} library={games}/>
               <h2 className="destination-heading">Browse stores</h2>
               <div className="store-tiles">
                 {(['steam', 'epic', 'gog', 'ea'] as const).map(store => (
@@ -3464,8 +3468,7 @@ function App() {
                   </button>
                 ))}
               </div>
-              {([['Steam', steamGames], ['Epic Games', epicGames], ['GOG', gogGames], ['EA', eaGames]] as const)
-                .map(([name, titles]) => titles.length ? <div key={name}>{renderGameRail('From ' + name, titles.slice(0, 12))}</div> : null)}
+              <p>Steam and EA open their desktop clients when available. Epic and GOG may ask you to confirm your account.</p>
             </>
           )}
 

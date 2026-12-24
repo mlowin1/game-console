@@ -1,0 +1,26 @@
+.discovery { font-size:clamp(14px,1.05vw,26px); color:#dce5fc }
+.discovery .store-feature.price-head { height:auto; margin:0 0 1.5em }
+.price-head { display:flex; gap:1em; align-items:center; justify-content:space-between }
+.price-head .destination-title { margin:0 auto 0 0 }
+.price-head button { display:inline-flex; gap:.65em; align-items:center }
+.shop-spot,.shop-card,.offer-row { position:relative; color:white; text-align:left; background:#14213a; border:1px solid #b9cef32b; border-radius:1em; cursor:pointer; overflow:hidden }
+.shop-spot { width:100%; padding:0; background:linear-gradient(110deg,#142849,#191530); min-height:31vh; display:flex; align-items:center }
+.shop-spot img { position:absolute; right:0; width:59%; height:100%; object-fit:cover; mask-image:linear-gradient(90deg,transparent,black 39%) }
+.shop-spot span { position:relative; display:grid; gap:.8em; padding:2.4vw; width:52%; font-size:1.25vw }
+.shop-spot strong { font-size:2.5em; line-height:1.06; letter-spacing:-.04em }
+.shop-spot b { background:#f0f8ff; color:#122343; padding:.65em 1.2em; border-radius:3em; display:flex; align-items:center; width:fit-content; gap:.6em; font-size:.9em }
+.shop-shelf { display:flex; gap:1.1vw; overflow:auto hidden; padding:12px; margin:-12px -12px 2.5vh; scrollbar-width:none }
+.shop-card { flex:0 0 23%; display:flex; flex-direction:column; padding:0 0 1em; gap:.7em; font-size:inherit; scroll-margin:12px }
+.shop-card img { width:100%; aspect-ratio:616/353; object-fit:cover }
+.shop-card :is(strong,span,small){ margin-inline:1em }
+.shop-card strong { font-size:1.12em }
+.shop-card span { margin-top:auto }
+.shop-card b,.offer-row:first-of-type b { color:#85f6cc; margin-right:.6em }
+.shop-card small,.price-sheet p,.price-head span { color:#b2c4df }
+.price-shade { position:fixed; inset:0; background:#04091bd9; display:grid; place-items:center; z-index:100 }
+.price-sheet { width:min(800px,78vw); padding:2vw; border:1px solid #62789f; background:#0f1a32; border-radius:1.4em; max-height:82vh; overflow:auto; overscroll-behavior:contain }
+.offer-row { display:flex; gap:1em; width:100%; margin:.7em 0; align-items:center; font-size:1.04em; padding:1em }
+.offer-row strong { margin-right:auto }
+.offer-row small { color:#c5d3ec }
+.game-footprint { display:flex; flex-wrap:wrap; gap:.5em 1.2em; color:#d3e3f8; font-size:clamp(14px,1.05vw,26px); margin:1em 0 }
+.game-footprint strong { color:#87ebdb }

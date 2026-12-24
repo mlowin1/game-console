@@ -140,7 +140,7 @@ async function getSteamMetadata(appId) {
     encodeURIComponent(appId)
 
   const url =
-    `https://store.steampowered.com/api/appdetails?appids=${encodedAppId}`
+    `https://store.steampowered.com/api/appdetails?appids=${encodedAppId}&l=english`
 
   const response =
     await getJson(url)
@@ -159,7 +159,7 @@ async function getSteamMetadata(appId) {
   const data = entry.data
 
   const assetBase =
-    `https://shared.steamstatic.com/store_item_assets/steam/apps/${encodedAppId}`
+    `https://shared.steamstatic.com/store_item_assets/steam/apps/${encodeURIComponent(data.steam_appid || appId)}`
 
   /*
    * Preferred Steam library artwork.
@@ -181,7 +181,7 @@ async function getSteamMetadata(appId) {
   const coverImage =
     await firstValidImage([
       libraryCover,
-      data.header_image,
+      `${assetBase}/library_600x900.jpg`,
     ])
 
   const heroImage =

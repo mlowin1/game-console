@@ -2,7 +2,7 @@ const { test } = require('node:test')
 const assert = require('node:assert/strict')
 const { EventEmitter } = require('node:events')
 
-test('Steam queues installs without the interactive install URI', async t => {
+test('Steam queues installs silently and opens the store and product pages visibly', async t => {
   const calls = []
   let failure
   t.mock.method(require('node:child_process'), 'spawn', (command, args) => {
@@ -28,4 +28,14 @@ test('Steam queues installs without the interactive install URI', async t => {
   await require('../electron/installers/steam.cjs').moveSteamGame('42','3')
   assert.deepEqual(calls[3], ['steam','-silent','+app_install','42','5'])
   assert.deepEqual(calls[4], ['steam','-silent','+app_move','42','3'])
+  const { openStore, openSteamDownloads } = require('../electron/installers/steam.cjs')
+  for (const invalid of [0, -1, null, '606150', 4294967296]) assert.throws(() => openStore(invalid))
+  await openStore()
+  await openStore(606150)
+  await openSteamDownloads()
+  assert.deepEqual(calls.slice(5), [
+    ['steam','steam://store'],
+    ['steam','steam://store/606150'],
+    ['steam','steam://open/downloads'],
+  ])
 })

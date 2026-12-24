@@ -3,11 +3,13 @@ const {
 } = require('child_process')
 
 function runSteam(...args) {
+  const visible = args[0] === 'steam://open/downloads' ||
+    args[0] === 'steam://store' || args[0].startsWith('steam://store/')
   try {
     const child = spawn(
       'steam',
       [
-        ...(args[0] === 'steam://open/downloads' ? [] : ['-silent']),
+        ...(visible ? [] : ['-silent']),
         ...args,
       ],
       {
@@ -92,6 +94,11 @@ module.exports = {
     return runSteam('steam://validate/' + id)
   },
   moveSteamGame,
+  openStore: id => {
+    if (id === undefined) return runSteam('steam://store')
+    if (!Number.isSafeInteger(id) || id <= 0 || id > 0xffffffff) throw Error('Invalid Steam ID')
+    return runSteam('steam://store/' + id)
+  },
   openSteamSettings: () => runSteam('steam://open/settings'),
   openSteamDownloads: () => runSteam('steam://open/downloads'),
   installSteamGame,

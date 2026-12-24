@@ -63,3 +63,13 @@ function createStorageReader(db) {
   }
 }
 module.exports = { scanStorage, createStorageReader }
+
+module.exports.measureGame = async function(folder) {
+  if (!folder || !path.isAbsolute(folder)) return null
+  const real = await fs.realpath(folder)
+  const home = await fs.realpath(os.homedir())
+  if (home === real || home.startsWith(real + path.sep) || real === path.parse(real).root) return null
+  const stat = await fs.stat(real)
+  if (!stat.isDirectory() || (await fs.stat(path.dirname(real))).dev !== stat.dev) return null
+  return measure(real)
+}

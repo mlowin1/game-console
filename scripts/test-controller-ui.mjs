@@ -34,7 +34,7 @@ try {
       '--user-data-dir=' + profile, '--window-size=' + size, '--virtual-time-budget=30000',
       '--dump-dom', 'http://127.0.0.1:' + server.address().port + (size === '504,698' ? '/panel' : '/'),
     ], { timeout: 45000, maxBuffer: 4 * 1024 * 1024 })
-    const result = stdout.match(/<title>(.*?)<\/title>/)?.[1]
+    const result = stdout.match(/<title>(.*?)<\/title>/s)?.[1]
     if (!result?.startsWith('PASS')) throw new Error(size + ' ' + result)
     console.log(size, result)
   }

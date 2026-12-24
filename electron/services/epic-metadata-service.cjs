@@ -77,8 +77,7 @@ function getEpicMetadata(appId) {
     coverImage: chooseImage(
       keyImages,
       (image) =>
-        /tall|portrait/i.test(image.type || '') ||
-        image.height / image.width > 1.15
+        Math.abs(image.width / image.height - 2 / 3) < 0.13
     ),
     heroImage: chooseImage(
       keyImages,

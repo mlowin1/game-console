@@ -2,7 +2,7 @@ const {
   getDatabase,
 } = require('../../database/db.cjs')
 
-function importOwnedSteamGames(ownedGames) {
+function importOwnedSteamGames(ownedGames,{ additionsOnly=false }={}) {
   const db = getDatabase()
 
   let added = 0
@@ -115,7 +115,7 @@ function importOwnedSteamGames(ownedGames) {
     }
 
     // A complete account snapshot takes precedence over local manifests.
-    if (!ownedGames.length) return 0
+    if (additionsOnly || !ownedGames.length) return 0
     db.prepare("INSERT OR REPLACE INTO app_settings (key, value) VALUES ('steam_ownership_synced', '1')").run()
     const ids = new Set(ownedGames.map(game => String(game.appId)))
     const revoke = db.prepare('UPDATE game_sources SET owned = 0 WHERE id = ?')

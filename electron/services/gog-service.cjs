@@ -116,6 +116,7 @@ function removeStaleSources(db, ownedIds) {
 }
 
 async function syncGog({
+  additionsOnly = false,
   getCredentials = gog.getCredentials,
   listOwnedGames = gog.listOwnedGames,
   scanInstalledGames = gog.scanInstalledGames,
@@ -130,9 +131,10 @@ async function syncGog({
 
   db.transaction(() => {
     for (const game of owned) {
+      if (additionsOnly && db.prepare("SELECT 1 FROM game_sources WHERE store='gog' AND store_game_id=? AND owned=1").get(String(game.id))) continue
       if (upsertOwnedGame(db, game, installedById.get(game.id))) added += 1
     }
-    removeStaleSources(db, new Set(owned.map((game) => game.id)))
+    if (!additionsOnly) removeStaleSources(db, new Set(owned.map((game) => game.id)))
   })()
 
   return {

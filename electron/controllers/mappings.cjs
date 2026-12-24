@@ -27,6 +27,7 @@ const CONTROLLER_MAPPINGS = {
     axes: {
       leftStickX: 0,
       leftStickY: 1,
+      rightStickY: 4,
       dpadX: 6,
       dpadY: 7,
     },

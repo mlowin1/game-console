@@ -36,3 +36,11 @@ test('cursor editing respects grapheme boundaries, even for joined emoji', () =>
   assert.deepEqual(editDraft(start, 'Space', text.length), start)
   assert.deepEqual(editDraft(start, 'Clear', 32), { text: '', cursor: 0 })
 })
+
+test('vertical movement visits offset rows and returns through them', () => {
+  const rows = [rect(680,0), rect(0,54), rect(110,54), rect(680,108)]
+  assert.equal(nextIndex(rows,0,'down'),2)
+  assert.equal(nextIndex(rows,3,'up'),2)
+  assert.equal(nextIndex(rows,2,'down'),3)
+  assert.equal(nextIndex([rect(0,0),rect(120,5)],0,'down'),0)
+})

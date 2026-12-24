@@ -1,6 +1,11 @@
 export {}
 
 declare global {
+  type GameInfo = { description?:string; installed?:number; download?:number; size?:number; installer?:string; required?:string }
+  type ShopCard = { id:number; title:string; price:number|null; discount:number; image?:string; reason?:string }
+  type ShopFeed = { popular:ShopCard[]; deals:ShopCard[]; picks:ShopCard[]; fresh:ShopCard[]; time:number }
+  type ShopOffer = { name:string; price:number; store:'steam'|'epic'|'gog'|'ea'|'partner'; key:string; via:string }
+  type Comparison = { search?:ShopOffer[]; offers:ShopOffer[]; checked:number; partial:boolean; description?:string; required?:string }
   type SaveAction = 'read' | 'backup' | 'restore'
   type SaveBackup = { id: string; created: number; count: number; bytes: number; safety: boolean }
   type SaveStatus = { label?: string; count?: number; latest?: number; bytes?: number
@@ -79,6 +84,7 @@ declare global {
   type ControllerStatus = 'searching' | 'connected' | 'disconnected' | 'unsupported' | 'denied'
 
   type ControllerCommand =
+    | 'scrollUp' | 'scrollDown'
     | 'triangle'
     | 'up'
     | 'down'
@@ -353,7 +359,11 @@ declare global {
       setDefaultLibrary: (id: string) => Promise<LibrarySettings>
       verifySteamFiles: (sourceId: number) => Promise<{ success: boolean; error?: string }>
       moveGame: (sourceId: number, id: string) => Promise<{ success: boolean; needsVerification?: boolean; verified?: boolean; verificationPending?: boolean; error?: string }>
-      browseStore: (store: 'steam' | 'epic' | 'gog' | 'ea') => Promise<void>
+      browseStore: (store: ShopOffer['store'], key?:string) => Promise<void>
+      discover: (force?:boolean) => Promise<ShopFeed>
+      comparePrices: (id:number) => Promise<Comparison>
+      gameLanguage: (language?:string) => Promise<string>
+      gameInfo: (id:number) => Promise<GameInfo>
       openSteamSettings: () => Promise<{ success: boolean; error?: string }>
       getStorage: () => Promise<StorageReport>
       getScreenshots: (gameId: number) => Promise<string[]>

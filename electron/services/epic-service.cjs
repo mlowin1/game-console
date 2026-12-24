@@ -75,7 +75,7 @@ async function getEpicInstallStatus(appId) {
   }
 }
 
-async function syncEpic() {
+async function syncEpic({ additionsOnly=false }={}) {
   const ownedGames = await legendary.listOwnedGames()
   const installedGames = await legendary.listInstalledGames(true)
   const installedById = new Map(
@@ -88,13 +88,14 @@ async function syncEpic() {
   const importLibrary = db.transaction(() => {
     for (const game of ownedGames) {
       let source = db.prepare(`
-        SELECT id, game_id
+        SELECT id, game_id, owned
         FROM game_sources
         WHERE store = 'epic'
           AND LOWER(store_game_id) = LOWER(?)
         LIMIT 1
       `).get(game.appId)
 
+      if (additionsOnly && source?.owned) continue
       if (source) {
         db.prepare(`
           UPDATE game_sources
