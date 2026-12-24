@@ -1,0 +1,166 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>FinalForm · Phase 4 VM test sheet</title>
+<style>
+*{box-sizing:border-box}body{font:16px/1.55 system-ui;background:#f2f5f7;color:#14283a;margin:0}main{max-width:900px;margin:auto;padding:28px 18px 80px}header{background:#10283d;color:white;padding:24px;border-radius:16px}h1{margin:5px 0 10px;line-height:1.2}h2{font-size:20px;margin:0 0 10px}h3{font-size:17px}small{color:#92dbcd;letter-spacing:.1em}section,details{background:white;padding:20px;margin:16px 0;border:1px solid #dce5eb;border-radius:13px}summary{cursor:pointer;font-weight:bold}a{color:#115693}pre{background:#132a40;color:#effafa;overflow:auto;padding:14px;border-radius:8px;white-space:pre-wrap;overflow-wrap:anywhere}input,button,select,textarea{font:inherit;padding:8px;border:1px solid #beccd6;border-radius:7px;max-width:100%}button{background:#086258;color:white;cursor:pointer}textarea,input{width:100%}textarea{resize:vertical;font-size:14px}article{display:grid;grid-template-columns:1fr 122px;gap:10px;border-top:1px solid #e1e8ed;padding:13px 0;align-items:start}article input{grid-column:1/-1;font-size:14px}select{width:100%;background:white}select.pass{background:#d5f6e6}select.fail{background:#ffdfdc}select.blocked{background:#fff1bf}nav{position:sticky;top:0;background:#f2f5f7;padding:10px 0;display:flex;gap:10px;flex-wrap:wrap;align-items:center;justify-content:space-between}progress{width:100%;accent-color:#086258}p{margin:10px 0}footer{font-size:14px} @media(max-width:540px){article{grid-template-columns:1fr}}@media print{nav{position:static}button{display:none}article{break-inside:avoid}body{background:white}}
+</style>
+<main>
+<header><small>FINALFORM / RELEASE CHECK</small><h1>Phase 4 · Linux VM</h1>feature/console-reliability · 6303bc3 · Ubuntu · Game compatibility &amp; performance</header>
+<details open><summary>1. Prepare the test run</summary>
+<p>Begin on the recovered Ubuntu VM with the DualSense connected. Keep a keyboard handy. Use the controller unless the step specifies otherwise. Record the build shown in Settings → System. Test at 1280 × 720 and 1920 × 1080 where available.</p>
+<p>To verify the release from the Mac, open the repository and substitute your SSH alias or Linux user and host below. No redeployment is needed for a normal test run.</p>
+<pre>export FINALFORM_HOST=user@vm-host
+npm run console:check
+npm run console:status</pre>
+<p>Use the <a href="https://github.com/mlowin1/game-console/blob/feature/console-reliability/DEPLOYMENT.md">deployment guide</a> for session setup, updates and recovery. Test on Ubuntu desktop first. Repeat game launches in the dedicated session if available.</p>
+</details>
+<details open><summary>2. Protect the VM and collect evidence</summary>
+<p><strong>Keep VMware awake.</strong> Check only the disabled Sleep screen. If a live Sleep confirmation appears, cancel it and mark Fail. Do not test suspend from Ubuntu or VMware. Cancel all power confirmations.</p>
+<p>Finish games, downloads and cloud sync before changing runtimes, restoring saves or restarting FinalForm. Record the original settings and Steam Launch Options. Keep a separate backup of important saves and mods. Use a disposable game copy with isolated saves for restore tests. Skip them if real progress could be affected.</p>
+<p>Use Knytt Classic for display and save tests. Choose a supported Steam game for performance checks. Check the actual game window and frame rate as well as the selected settings. Some VMware configurations lack Gamescope, GPU sensors or FPS support.</p>
+<p>Mark missing hardware, unavailable games or builds as Blocked. Use N/A for cases outside the test configuration. Export separate reports for each resolution before changing earlier answers. Redact private data from logs.</p>
+<pre>npm run console:logs
+npm run console:diagnostics</pre>
+<p>Press Ctrl+C to leave the log view. Keep account details, tokens and private paths out of exported notes.</p></details>
+<section><h2>3. Record your test run</h2>
+<label>Build ID, date, desktop or session backend, resolution, controller connection and test games<textarea id="meta" rows="3" placeholder="Leave out passwords, tokens and private keys."></textarea></label>
+<p>Use Pass, Fail, Blocked or N/A. For failures include steps, expected and actual behavior, timestamp and a redacted log excerpt. Blocked cases still need testing. This page saves locally when allowed. Export before closing.</p></section>
+<nav><strong id="count"></strong><button id="save">Export results (.md)</button><progress aria-label="Checks reviewed" id="progress"></progress></nav>
+<div id="cases"></div>
+<footer id="notice"></footer>
+</main>
+<script>
+const groups=[
+ [
+  "Baseline · Recovered Ubuntu VM",
+  "Open the recovered VM with the original VM closed. Confirm FinalForm starts once and your existing player, favorites and recent games appear.",
+  "Record the build in Settings → System. Check console:status from the Mac and confirm the launcher responds.",
+  "Check Settings → Storage for the games drive and confirm Knytt Classic and a Steam game are still installed.",
+  "Use the DualSense to navigate Home, Library and Settings at each test resolution. Verify focus stays visible and one press performs one action."
+ ],
+ [
+  "4.1 · Linux game compatibility",
+  "Open Library. Cycle through all six Linux ratings and All. Verify the counts agree with the visible games, including empty results.",
+  "Combine a store filter, a rating and a title search. Clear each filter and check the full library returns.",
+  "Open a Steam title and compare its badge with the Linux report. Record its source, reason and date where available.",
+  "Check an Unknown title if available. Missing evidence should leave the game accessible and unverified.",
+  "On an edition you have played successfully, select Verified under Your result. Reopen it and confirm the local result appears alongside the original report.",
+  "Select Verified again to clear it. Check that the original rating returns and another edition remains unchanged. Restore your previous result."
+ ],
+ [
+  "4.2 · Proton & Wine",
+  "Open Settings → Game settings → Proton & Wine. Refresh and compare the detected tools with those installed on Ubuntu and in Steam.",
+  "Choose Open Steam. Verify Steam opens and return to FinalForm. Confirm the controller works again.",
+  "Compare available versions across supported stores. Check that Automatic identifies the active tool or explains when none is available.",
+  "With games and transfers idle, select a different available tool once. Move focus away and confirm the original choice remains.",
+  "On a disposable test setup, confirm a compatible version by selecting it twice. Refresh, verify persistence and restore the prior choice before launching.",
+  "If a store is busy, check that changing its tool is unavailable. Finish the operation and refresh before checking again."
+ ],
+ [
+  "4.3 · Per-game compatibility settings",
+  "Open an installed game and select Manage game. Confirm the compatibility panel identifies the right store and offers controls appropriate to the edition.",
+  "On a supported Windows game, cycle Compatibility tool. Reopen the panel and verify the override persisted without changing the store default.",
+  "On a test edition, select the correct game engine. Change a supported display or graphics choice and check the generated launch arguments.",
+  "Change the engine on that test edition. Verify stale display and launch options clear. Restore the original engine.",
+  "Check Steam directs Proton selection to Steam Properties. For an EA game, confirm shared runtime guidance appears instead of independent version controls.",
+  "If two editions are installed, launch the intended edition using its store button. Exit normally and verify the other edition kept its own options.",
+  "Choose Reset compatibility on your test edition. Reopen it and confirm defaults return without changing another game."
+ ],
+ [
+  "4.4 · Performance presets, frame caps and upscaling",
+  "Open Manage game → Performance. Record the available controls and any hardware or runtime limitations.",
+  "On a supported title, compare Economy, Balanced, Performance and Quality. Check the displayed caps of 30, 60, 120 and 60 FPS respectively where supported.",
+  "Choose a custom frame cap. Reopen the panel and verify the value persisted for this edition only.",
+  "With a supported engine or Gamescope, enable Render scale. Check the priority message and verify that only supported upscaling filters appear.",
+  "On Steam, use Copy Steam options when offered. Inspect the copied line in a scratch document. Preserve existing launch options before testing it in Steam.",
+  "In a supported game that normally exceeds 30 FPS, enable a 30 FPS cap. Compare actual FPS in the same scene before and after. Mark Blocked if the VM cannot measure it.",
+  "On supported hardware, compare scaled and unscaled output in the same scene. Record the filter, render scale and actual screen behavior.",
+  "Choose Reset preset. Verify Default returns and restore any Steam Launch Options you changed separately."
+ ],
+ [
+  "4.4.1 · Knytt Classic display enforcement",
+  "Launch GOG Knytt Classic once with default settings and exit normally. Open Manage game and locate Window size and Display mode.",
+  "Choose Windowed and 600x240. Launch and verify the game actually opens in a small window. Exit normally.",
+  "Choose 1200x480 and relaunch. Confirm the visible window doubles in each dimension on a suitable desktop.",
+  "Choose Fullscreen and relaunch. Verify the game fills the display with its aspect ratio preserved, allowing borders. Check controller input.",
+  "Exit, return to Windowed and relaunch. Confirm the game leaves fullscreen and the Ubuntu desktop resolution is unchanged. Restore the original display choices."
+ ],
+ [
+  "4.5 · Performance monitoring",
+  "Open Settings → System → Preview overlay. Check CPU, GPU and RAM labels and that unavailable readings use a dash.",
+  "Launch a game with monitoring off. Pause, hold Create and press Options. Verify system usage is visible and the panel explains how to enable FPS monitoring.",
+  "Check CPU and RAM after several seconds. Record any missing VM sensors. Confirm long labels do not cover the controls.",
+  "On a supported title enable Performance monitor before launching. Apply any required Steam options. Reopen the overlay and select Toggle FPS.",
+  "Close the overlay. Check whether the FPS and frame-time display changed in game, then toggle again to restore it. Record any tool or rendering limitations.",
+  "Exit normally, restore monitoring and Steam settings and launch another title. Confirm the previous overlay and its settings do not carry over."
+ ],
+ [
+  "4.6 · Repair and recovery",
+  "Open Manage game → Repair & recovery on an installed game. Run Diagnose launch and record the result. Verify it leaves the game closed.",
+  "On a test title with an override, use Play with defaults once. Exit and verify the saved choice is intact. Steam’s own launch options still apply.",
+  "Launch the same game normally. Verify the saved override applies again and no stale running state remains after exit.",
+  "Open Steam Verify files and check the warning about downloads and mods. Choose Cancel and verify focus returns without starting a repair.",
+  "On an unmodified Epic test installation, run Verify files. Wait for completion. If repair is offered, cancel at the confirmation and check that no repair starts.",
+  "Check EA offers Open EA app and explains the repair path. For a game without verification support, confirm the limitation is visible.",
+  "Select Reset all overrides and cancel. Confirm existing settings remain. On a disposable test edition only, repeat and confirm Clear overrides. Verify compatibility, performance and monitoring reset while saves remain."
+ ],
+ [
+  "4.7 · Save management",
+  "Open Knytt Classic → Manage game → Manage saves. Compare the local file count, size and last change with the game’s test progress. If empty, create a test save first.",
+  "Check a Steam title. Compare Steam Cloud information with the client. A local cache alone should leave sync unconfirmed.",
+  "Check a title with no known save location if available. Verify it gives guidance without offering a backup of unrelated files.",
+  "After normal exit and completed sync, choose Back up now on the test edition. Verify the timestamp, file count and size of the Local backup.",
+  "Make a second backup after changing disposable progress. Use Next backup to switch between the two and check their timestamps.",
+  "Select Restore on the older copy. Verify Cancel has focus and the warning describes replacement, safety backup and cloud sync. Cancel and verify progress stays unchanged.",
+  "Only on an isolated copy with disposable saves and no cloud sync, restore the earlier backup. Verify a Safety backup of current files appears first in the history and unrelated slots survive.",
+  "Launch the isolated game and verify earlier progress. Exit, restore the safety copy and relaunch to verify the later progress returns.",
+  "Reopen Manage saves after a launcher restart while idle. Verify backup history persists and another game cannot see this edition’s backups."
+ ],
+ [
+  "4.8 · Windows compatibility planning",
+  "Open Library → Windows plan. Navigate all six filters with the controller. Confirm the hint and count change and Back to library returns to Linux ratings.",
+  "Check Linux blocked against an anti-cheat report such as Apex Legends. Check Review against a reported issue such as Call of Duty. Use current evidence if ratings have changed.",
+  "Open Windows-only builds. Check that a listed edition shows Windows as its only Steam platform and that the hint acknowledges Proton support may still work.",
+  "Temporarily mark one edition Windows required under Your result. Confirm it enters Windows required, then clear or restore the previous rating and check the count.",
+  "Use Add to plan on a game without a Windows requirement. Reopen Saved and confirm the edition appears without changing its Linux rating.",
+  "Search within Saved and apply a store filter. Confirm each matching card identifies the right store. Verify the bookmark persists after restarting FinalForm while idle.",
+  "Use Remove from plan on the test entry. Confirm it leaves Saved and its Linux configuration remains intact. Launch Knytt and verify Play still uses Linux."
+ ],
+ [
+  "Regression · Console and cleanup",
+  "Launch two games in sequence from different stores. Close each normally. Confirm the overlay disappears, play history updates and controller focus returns.",
+  "Open Downloads and verify no unexpected jobs remain. Check games storage, store connections and the original player’s favorites.",
+  "Verify Quick Settings shows Sleep (off) and Automatic sleep remains off in VMware. Leave the VM awake.",
+  "Restore original ratings, bookmarks, tools, overrides, Steam options and test progress. Record unresolved failures and export the Markdown report."
+ ]
+]
+const key='ff-vm-phase4-6303bc3-v1', rows=[], el=id=>document.getElementById(id)
+let data={}
+try{data=JSON.parse(localStorage.getItem(key)||'{}')}catch{}
+el('meta').value=data.meta||''
+for(const [name,...tasks] of groups){
+ const section=document.createElement('section'), title=document.createElement('h2')
+ title.textContent=name;section.append(title);el('cases').append(section)
+ for(const task of tasks){
+ const id=rows.length+1, article=document.createElement('article')
+ const label=document.createElement('label'), select=document.createElement('select'), input=document.createElement('input')
+ label.textContent=id+'. '+task;label.htmlFor=select.id='test'+id
+ for(const choice of ['Untested','Pass','Fail','Blocked','N/A'])select.add(new Option(choice))
+ select.value=data[id]?.[0]||'Untested';input.value=data[id]?.[1]||'';input.placeholder='Notes or issue reference';input.setAttribute('aria-label','Notes for '+id)
+ article.append(label,select,input);section.append(article);rows.push({id,name,task,select,input})
+ }}
+function update(){
+ const counts={Untested:0,Pass:0,Fail:0,Blocked:0,'N/A':0}
+ data.meta=el('meta').value
+ for(const {id,select,input} of rows){counts[select.value]++;select.className=select.value.toLowerCase();data[id]=[select.value,input.value]}
+ el('count').textContent=rows.length+' checks · '+Object.entries(counts).map(([k,v])=>k+' '+v).join(' · ')
+ el('progress').max=rows.length;el('progress').value=rows.length-counts.Untested
+ try{localStorage.setItem(key,JSON.stringify(data));el('notice').textContent='Saved in this browser. Export for a portable copy.'}catch{el('notice').textContent='Local storage unavailable. Export before closing.'}
+}
+document.addEventListener('input',update);document.addEventListener('change',update);update()
+el('save').onclick=()=>{
+ let report=['# FinalForm Phase 4 · 6303bc3',new Date().toISOString(),data.meta,el('count').textContent],last=''
+ for(const {name,id,task,select,input} of rows){if(last!==name){report.push('## '+name);last=name} report.push(id+'. **'+select.value+'** '+task+' '+input.value)}
+ const link=document.createElement('a');link.href=URL.createObjectURL(new Blob([report.join('\n\n')],{type:'text/markdown'}));link.download='FinalForm-Phase-4-results.md';link.click();setTimeout(()=>URL.revokeObjectURL(link.href),1000)
+}
+</script></html>
