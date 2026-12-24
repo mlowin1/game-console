@@ -92,3 +92,84 @@ For a Linux test VM with limited 3D acceleration, set
 list of Epic app IDs that need software OpenGL. This sets
 `LIBGL_ALWAYS_SOFTWARE=1` only for those launches. Leave it unset on hardware
 with working GPU acceleration. Software rendering can be slow.
+
+## Dedicated console login on Ubuntu
+
+Sign in to Ubuntu and deploy normally first. In a terminal on the target,
+install the compositors and check which one will run before registering the session.
+
+```sh
+sudo apt install --no-install-recommends gamescope weston vulkan-tools xwayland
+cd ~/.local/share/finalform-test/current
+bash scripts/session.sh --check
+desktop-file-validate scripts/finalform.desktop
+sudo install -m 0644 scripts/finalform.desktop /usr/share/wayland-sessions/finalform.desktop
+```
+
+The login picker entry is system-wide. Only select it for an account with a
+deployed release. Keep Ubuntu available for maintenance. Sign out of Ubuntu,
+select your user, choose FinalForm from the gear menu and sign in. Gamescope
+requires hardware Vulkan. Software-only VMs use Weston with Pixman.
+The desktop startup switch is independent. No automatic login is configured.
+
+Use Options → Exit session to return to sign-in. Choose Ubuntu for deployments,
+including rollbacks. The console session holds the deployment lock until exit.
+For a nested preview, close the desktop FinalForm service while idle with
+`systemctl --user stop finalform-test.service`, then run
+`bash scripts/session.sh --preview` from the current release in a desktop
+terminal. Exiting the preview returns to Ubuntu.
+
+To remove the picker entry from Ubuntu, run
+`sudo rm /usr/share/wayland-sessions/finalform.desktop`.
+
+## Phase 3.5 VMware sleep check
+
+On Linux, FinalForm checks systemd and DMI at startup. On VMware, open Quick
+Settings and select Sleep (off). Verify the explanation appears with no
+confirmation action. Return to Settings and check that Automatic sleep shows
+Off with no timer choices. A saved interval stays in the database for physical
+hardware. Restart and Shut down retain their usual checks.
+
+This protection covers FinalForm requests only. Ubuntu power settings and
+VMware host controls operate independently. Avoid guest suspend during testing.
+
+## Phase 3.6 FinalForm updates
+
+Install the first updater-capable release with `npm run deploy:console`.
+For subsequent releases, set FINALFORM_HOST as above and run
+`npm run console:stage` from the trusted development checkout. This runs
+tests, builds the app and publishes a complete release over authenticated SSH.
+The VM does not poll GitHub or download public releases. Staging leaves the
+desktop launcher running. Exit a dedicated Gamescope or Weston session before
+publishing because it holds the deployment lock.
+
+Settings → System shows the running build and checks for a waiting build
+every ten seconds while open. Automatic installation defaults on. A desktop
+sign-in with startup enabled, `npm run console:restart` or a new dedicated
+session checks the staged files against their SHA-256 manifest before use.
+Sign-in leaves an already running launcher alone. The desktop Install & restart
+action requires confirmation and blocks while games or transfers are active.
+In a dedicated session, enable automatic installation and sign in again.
+
+The launcher consumes a candidate once. On failed verification it keeps the
+installed release. Desktop startup failure attempts to restore the old service.
+A dedicated session keeps the old default until the new launcher signals ready.
+If the new compositor hangs, exit the session and sign back in. Use
+`npm run console:rollback` for a regression after a healthy desktop launch.
+Build rollback does not revert launcher data. Staging another release replaces
+the pending selection. Previous release directories remain on disk.
+
+## Phase 3.7 In-game overlay
+
+Use Settings → System → Preview overlay to check layout and real system audio
+controls without a game. Launch a game from FinalForm and pause it in the game
+first. Hold DualSense Create and press Options, or press Ctrl + Shift + F10.
+Options by itself stays available to the game. The shortcut is registered
+only while a tracked game is running and may be reserved by a compositor.
+
+Use Up/Down to move, Left/Right to adjust volume or cycle outputs, and Cross
+or Enter to select. Circle, Esc or Return to game closes the panel. Check the
+game regains focus and that quitting the game clears the panel and restores
+FinalForm. Audio changes affect the system. The overlay does not pause games
+or intercept raw gamepad events. Exclusive fullscreen or a compositor can
+prevent an external window from appearing. Try borderless mode in that case.

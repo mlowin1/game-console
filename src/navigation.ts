@@ -43,6 +43,18 @@ export function focusControl(target?: HTMLElement | null) {
 // Some rows span the entire screen. Prefer their explicit neighbors when
 // visible and enabled in this scope, otherwise use spatial navigation.
 export function controlIndex(controls: HTMLElement[], rects: Rect[], index: number, direction: Direction | 'secondary') {
+  const current = controls[index]
+  const grid = current?.closest?.('.library-all-section .hub-game-grid')
+  if (grid && (direction === 'up' || direction === 'down')) {
+    const columns = getComputedStyle(grid).gridTemplateColumns.split(' ').length
+    const at = Array.prototype.indexOf.call(grid.children, current)
+    const row = at + (direction === 'up' ? -columns : columns)
+    if (row < 0) return controls.findIndex(el => el.matches('.filter-tab.active'))
+    if (row < grid.children.length) return controls.indexOf(grid.children[row] as HTMLElement)
+    if (Math.floor(at / columns) < Math.floor((grid.children.length - 1) / columns))
+      return controls.indexOf(grid.lastElementChild as HTMLElement)
+    return index
+  }
   const selector = controls[index]?.getAttribute('data-pad-' + direction)
   if (selector) {
     const target = controls.findIndex(el => el.matches(selector))
@@ -54,7 +66,14 @@ export function controlIndex(controls: HTMLElement[], rects: Rect[], index: numb
 export function moveFocus(controls: HTMLElement[], direction: Direction | 'secondary') {
   const index = controls.findIndex(el => el === document.activeElement)
   const next = controlIndex(controls, controls.map(el => el.getBoundingClientRect()), index, direction)
-  focusControl(controls[next])
+  const current = controls[index]
+  const page = current?.closest<HTMLElement>('.hub-page, .hub-details')
+  const target = controls[next]
+  if (direction === 'up' && page && (target === current || target?.closest('.hub-topbar') ||
+      target?.closest('.library-toolbar') || target === controlsIn(page)[0])) {
+    page.scrollTo({ top: 0, behavior: 'instant' })
+  }
+  focusControl(target)
 }
 
 type Draft = { text: string; cursor: number }

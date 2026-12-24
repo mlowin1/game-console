@@ -76,3 +76,39 @@ test('a failed Steam invocation never reports a download or retries in a loop', 
   assert.equal(attempts, 1)
   assert.equal(service.snapshot().updates[0].state, 'Not started')
 })
+
+test('Steamworks scheduled patch with equal build IDs clears after Steam finishes', t => {
+  const fs = require('node:fs')
+  const path = require('node:path')
+  const { steamworksUpdate } = require('../electron/services/steam-install-status-service.cjs')
+  const root = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'ff-works-'))
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }))
+  fs.mkdirSync(path.join(root, 'steamapps'))
+  const write = flags => fs.writeFileSync(path.join(root, 'steamapps', 'appmanifest_228980.acf'),
+    '"AppState"\n{\n"appid" "228980"\n"name" "Steamworks Common Redistributables"\n"StateFlags" "' + flags +
+    '"\n"buildid" "27272748"\n"TargetBuildID" "27272748"\n"ScheduledAutoUpdate" "1799067137"\n}')
+  assert.equal(steamworksUpdate([root]), null)
+  write(6)
+  assert.equal(steamworksUpdate([root]).state, 'Scheduled')
+  assert.equal(steamworksUpdate([root]).scheduledAt, 1799067137)
+  write(518)
+  assert.equal(steamworksUpdate([root]).state, 'Paused')
+  write(1030)
+  assert.equal(steamworksUpdate([root]).state, 'Updating')
+  write(4)
+  assert.equal(steamworksUpdate([root]), null)
+})
+
+test('Steamworks accepts one manual request only while pending', async t => {
+  const { options, calls } = setup(t)
+  let steamworks = null
+  const service = createSteamUpdates({ ...options, scan: () => ({ updates: [], steamworks }) })
+  assert.equal((await service.request('228980')).success, false)
+  steamworks = { state: 'Scheduled', targetBuild: '42' }
+  assert.equal((await service.request('228980')).success, true)
+  assert.equal(service.snapshot().steamworks.state, 'Requested')
+  assert.equal((await service.request('228980')).success, false)
+  steamworks.state = 'Updating'
+  assert.equal((await service.request('228980')).success, false)
+  assert.deepEqual(calls, ['228980'])
+})

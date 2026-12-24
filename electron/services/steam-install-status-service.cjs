@@ -214,6 +214,22 @@ function getSteamInstallStatus(
     }
 }
 
+// Steam manages this dependency outside the owned game catalog.
+function steamworksUpdate(paths = getSteamLibraryPaths()) {
+  for (const root of paths) {
+    const file = path.join(root, 'steamapps', 'appmanifest_228980.acf')
+    if (!fs.existsSync(file)) continue
+    const app = parseManifest(file)
+    const flags = app.stateFlags
+    if (app.appId !== '228980' || (flags & 6) !== 6 || flags & (32 | 128 | 2048)) continue
+    const active = Boolean(flags & (256 | 1024 | 0x700000))
+    const scheduled = app.scheduledAt > 0 && app.scheduledAt < 1e11
+    const state = flags & 512 ? 'Paused' : active ? 'Updating' : scheduled ? 'Scheduled' : 'Update pending'
+    return { state, targetBuild: app.targetBuild, scheduledAt: state === 'Scheduled' ? app.scheduledAt : null }
+  }
+  return null
+}
+
 // Only report updates for owned copies with local manifests. Avoid
 // re-reading libraryfolders.vdf for every game in a large account.
 function getSteamUpdates() {
@@ -244,10 +260,13 @@ function getSteamUpdates() {
         downloadedBytes: app.bytesDownloaded, totalBytes: app.bytesToDownload })
     } catch { unavailable = true }
   }
-  return { updates, unavailable }
+  let steamworks = null
+  try { steamworks = steamworksUpdate(paths) } catch { unavailable = true }
+  return { updates, unavailable, steamworks }
 }
 
 module.exports = {
+  steamworksUpdate,
   getSteamUpdates,
   getSteamLibraryPaths,
   findSteamManifest,

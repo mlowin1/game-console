@@ -1,10 +1,10 @@
 import { useLayoutEffect, useRef, useState } from 'react'
-import { ArrowLeft, ArrowRight, Delete, Search, UserRound } from 'lucide-react'
+import { ArrowLeft, ArrowRight, Lock, Delete, Search, UserRound } from 'lucide-react'
 import { editDraft, focusControl } from './navigation'
 import { cue } from './feedback'
 
 type Props = {
-  field: 'search' | 'profile'
+  field: 'search' | 'profile' | 'password'
   initial: string
   onClose: (value?: string) => void
 }
@@ -19,8 +19,10 @@ export default function ControllerKeyboard({ field, initial, onClose }: Props) {
   const first = useRef<HTMLButtonElement>(null)
   const caret = useRef<HTMLElement>(null)
   const search = field === 'search'
-  const limit = search ? 128 : 32
-  const submit = search ? 'Search' : 'Save'
+  const secret = field === 'password'
+  const display = secret ? '•'.repeat(text.length) : text
+  const limit = search ? 128 : secret ? 64 : 32
+  const submit = search ? 'Search' : secret ? 'Connect' : 'Save'
   const layout = (special ? symbols : letters).join('')
   const keys = [...layout, special ? 'ABC' : 'Symbols', 'Shift', 'Space', 'Delete', 'Clear', submit]
   const edit = (key: string) => setDraft(old => editDraft(old, key, limit))
@@ -50,12 +52,12 @@ export default function ControllerKeyboard({ field, initial, onClose }: Props) {
       }}>
       <div className="pad-panel">
         <div className="pad-heading">
-          <h2 id="pad-title">{search ? <Search /> : <UserRound />}{search ? 'Search your games' : 'Display name'}</h2>
+          <h2 id="pad-title">{search ? <Search /> : secret ? <Lock /> : <UserRound />}{search ? 'Search your games' : secret ? 'Wi-Fi password' : 'Display name'}</h2>
           <button onClick={() => onClose()}>Cancel</button>
         </div>
         <div className="pad-entry">
           <button data-edit="previousTab" aria-label="Move cursor left" onClick={() => edit('Previous')}><ArrowLeft /></button>
-          <output aria-live="polite">{text.slice(0, cursor)}<i ref={caret} />{text.slice(cursor)}</output>
+          <output aria-live="polite">{display.slice(0, cursor)}<i ref={caret} />{display.slice(cursor)}</output>
           <span>{text.length} / {limit}</span>
           <button data-edit="nextTab" aria-label="Move cursor right" onClick={() => edit('Next')}><ArrowRight /></button>
         </div>

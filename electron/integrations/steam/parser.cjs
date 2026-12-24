@@ -39,6 +39,7 @@ function parseManifest(manifestPath) {
   return {
     // A transferred build can be present while Steam requests a repair.
     needsVerification: installedBuild > 0 && (flags & 4) !== 0 && (flags & (32 | 128)) !== 0,
+    scheduledAt: toNumber(app.ScheduledAutoUpdate),
     targetBuild: String(targetBuild),
     updatePending,
     updatePaused: updatePending && Boolean(flags & 512),

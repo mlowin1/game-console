@@ -153,3 +153,27 @@
 .linked-stores span svg { color: #5bea99 }
 :is(.account-panel,.account-dashboard) > p { font-size: max(12px,1vw); color: #b3c7e5 }
 .switch-player { margin-right: 1vw }
+
+.wireless-panel { align-content: start; overflow-wrap: anywhere }
+.wireless-panel h3 { margin: .5vh 0; font-size: 1.2vw }
+.wireless-panel strong { min-width: 0; overflow-wrap: anywhere }
+.wireless-panel small { display: block; color: #b9cbe7; font-weight: 400 }
+.wireless-panel button[aria-disabled=true] { opacity: .7 }
+.wireless-panel button[aria-checked=true] span { color: #8cf0ff }
+.wireless-panel [role=status] { color: #b3eaff; margin: .3vh 0 }
+
+.av-panel { align-content: start; scroll-padding-block: 1.65vw }
+.av-panel h3 { margin: .5vh 0; font-size: 1.22vw; display: flex; align-items: center; gap: .6vw }
+.av-panel > button { overflow-wrap: anywhere; justify-content: space-between }
+.av-panel > button[aria-disabled=true] { color: #b7c6df }
+.av-panel p { margin: .3vh 0; line-height: 1.4 }
+.av-panel header { padding: .5vw 0 }
+
+.sleep-warning {
+  position: fixed; z-index: 3000; bottom: 7vh; left: 50%; transform: translateX(-50%);
+  display: flex; align-items: center; gap: 1vw; padding: 1.1vw 1.6vw;
+  border-radius: 1.2vw; border: 1px solid #90efff; color: white;
+  background: #09162dfc; box-shadow: 0 12px 45px #010715bd;
+}
+.sleep-warning p { margin: .3em 0 0; color: #c8d7ed }
+.sleep-row .segmented-control { flex-shrink: 0; white-space: nowrap }

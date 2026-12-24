@@ -12,26 +12,29 @@ function createSteamUpdates({ db = getDatabase(), scan = getSteamUpdates,
   const marker = id => 'steam_update_request_' + id
 
   function snapshot() {
-    const { updates, unavailable } = scan()
-    const rows = updates.map(row => {
+    const { updates, unavailable, steamworks } = scan()
+    function status(row) {
       const prior = pending.get(row.appId)
-      let state = row.active ? 'Updating' : row.paused ? 'Paused' : 'Update pending'
+      let state = row.state ?? (row.active ? 'Updating' : row.paused ? 'Paused' : 'Update pending')
       if (row.active || prior?.build !== row.targetBuild) pending.delete(row.appId)
       else if (prior) {
         state = prior.failed || now() - prior.at >= 60000 ? 'Not started' : 'Requested'
       }
       return { ...row, state }
-    })
-    if (!unavailable) {
-      for (const id of pending.keys()) if (!rows.some(row => row.appId === id)) pending.delete(id)
     }
-    return { updates: rows, unavailable, automatic: enabled() }
+    const rows = updates.map(status)
+    const component = steamworks && status({ ...steamworks, appId: '228980', active: steamworks.state === 'Updating' })
+    if (!unavailable) {
+      for (const id of pending.keys()) if (component?.appId !== id && !rows.some(row => row.appId === id)) pending.delete(id)
+    }
+    return { updates: rows, steamworks: component ?? null, unavailable, automatic: enabled() }
   }
 
   async function request(id, automatic = false) {
     if (typeof id !== 'string' || !/^[1-9]\d*$/.test(id)) throw Error('Invalid AppID')
     if (playing.get()) return { success: false, reason: 'playing' }
-    const game = snapshot().updates.find(row => row.appId === id)
+    const data = snapshot()
+    const game = !automatic && id === '228980' ? data.steamworks : data.updates.find(row => row.appId === id)
     if (!game || game.active || game.state === 'Requested') return { success: false, reason: 'changed' }
     if (automatic && (!enabled() || get.get(marker(id))?.value === game.targetBuild)) return { success: false }
     const attempt = { build: game.targetBuild, at: now() }

@@ -30,7 +30,7 @@ function bundle() {
     const files = run('git', ['ls-files', '-z', '--cached', '--', 'electron'],
       { stdio: ['ignore', 'pipe', 'inherit'], encoding: 'utf8' })
       .split('\0').filter(name => /\.(cjs|json|py)$/.test(name) && !name.includes('/test-'))
-    return run('tar', ['-czf', '-', 'package.json', 'package-lock.json', 'public/finalform-icon-256.png', ...files, '-C', dir, 'dist'],
+    return run('tar', ['-czf', '-', 'package.json', 'package-lock.json', 'public/finalform-icon-256.png', 'scripts/updates.sh', 'scripts/remote.sh', 'scripts/session.sh', 'scripts/finalform.desktop', ...files, '-C', dir, 'dist'],
       { stdio: ['ignore', 'pipe', 'inherit'], env: { ...process.env, COPYFILE_DISABLE: '1' }, maxBuffer: 64 * 1024 ** 2 })
   } finally {
     rmSync(dir, { recursive: true, force: true })
@@ -41,9 +41,9 @@ try {
   const action = process.argv[2]
   if (action === 'preview') {
     run('tar', ['-tzf', '-'], { input: bundle(), stdio: ['pipe', 'inherit', 'inherit'] })
-  } else if (action === 'deploy') {
+  } else if (action === 'deploy' || action === 'stage') {
     remote('check')
-    remote('deploy', bundle())
+    remote(action, bundle())
   } else if (['check', 'status', 'logs', 'restart', 'rollback', 'diagnostics'].includes(action)) {
     remote(action)
   } else throw new Error('Unknown console command')

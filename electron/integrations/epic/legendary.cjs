@@ -517,10 +517,7 @@ function launchGame(appId, lifecycle = {}, installPath = null) {
       launchArgs.push('--wine', wine64Command)
     }
 
-    const softwareIds = (process.env.FINALFORM_EPIC_SOFTWARE_RENDER_IDS || '').split(',')
-    const env = softwareIds.some(id => id.trim() === String(appId))
-      ? { ...process.env, LIBGL_ALWAYS_SOFTWARE: '1' }
-      : process.env
+    const env = require('./launch-env.cjs').epicLaunchEnv(appId)
     const child = spawn(
       getCommand(),
       launchArgs,

@@ -119,7 +119,10 @@ function createInput(mapping, emit, onAxis) {
           else if (value === 1 && !buttons.has(number)) {
             buttons.add(number)
             const command = mapping.buttons[number]
-            if (!initial && command) emit(command, number)
+            if (!initial && command) {
+              const chord = mapping.id === 'dualsense' && number === 9 && buttons.has(8)
+              emit(command, number, chord)
+            }
           }
         }
       }
@@ -155,8 +158,8 @@ function startController({
     const { file, mapping } = device
     const session = { file, connected: false }
     active = session
-    const input = createInput(mapping, (command, button) => {
-      if (active === session && session.connected) onCommand?.(command, button)
+    const input = createInput(mapping, (command, button, chord) => {
+      if (active === session && session.connected) onCommand?.(command, button, chord)
     }, onAxis)
     session.reset = input.reset
     function disconnect(error) {
@@ -201,6 +204,16 @@ function startController({
       previous?.reset()
       previous?.stream?.destroy()
       status = 'disconnected'
+    },
+    reconnect() {
+      if (stopped) return
+      const previous = active
+      active = null
+      previous?.reset()
+      previous?.stream?.destroy()
+      lastFailure = null
+      report('searching')
+      scan()
     },
     resetInput() { active?.reset() },
     getStatus() { return status ?? 'searching' },

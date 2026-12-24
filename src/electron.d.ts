@@ -1,7 +1,29 @@
 export {}
 
 declare global {
+  type SoftwareStatus = {
+    current: string; pending: string; automatic: boolean; failed: boolean; busy: boolean; session: boolean
+  }
+  type AudioAction = 'read' | 'volume' | 'mute' | 'output' | 'gain' | 'micMute' | 'input' | 'test'
+  type AudioStatus = QuickStatus & { inputs: QuickStatus['outputs']; gain: number | null; micMuted: boolean }
+  type DisplayAction = 'read' | 'preview' | 'keep' | 'revert'
+  type DisplayStatus = {
+    name?: string; scope?: string; editable?: boolean; error?: string; pending?: boolean
+    modes?: { id: string; width: number; height: number; hz: number; current: boolean }[]
+  }
+  type WirelessAction = 'read' | 'scan' | 'on' | 'off' | 'connect' | 'disconnect' | 'pair' | 'forget'
+  type WirelessStatus = {
+    enabled?: boolean
+    device?: string
+    error?: string
+    items?: { id: string; name: string; connected: boolean; security?: string; signal?: number; saved?: boolean; address?: string; paired?: boolean }[]
+    profiles?: { id: string; name: string }[]
+  }
   type QuickStatus = {
+    power?: Record<string, boolean>
+    powerBusy?: boolean
+    vmware?: boolean
+    session?: 'gamescope' | 'weston' | null
     volume: number | null
     muted: boolean
     outputs: { id: string; label: string; active: boolean }[]
@@ -131,6 +153,7 @@ declare global {
     updates: (TransferStats & { id: number; sourceId: number; title: string; store: StoreCheck['store']; state: string; progress?: number })[]
   }
 
+  type SteamworksUpdate = { state: string; scheduledAt: number | null }
   interface SteamUpdate extends TransferStats {
     state: 'Updating' | 'Requested' | 'Paused' | 'Update pending' | 'Not started'
     id: number
@@ -268,6 +291,16 @@ declare global {
 
   interface Window {
     launcher: {
+      previewGameOverlay: () => Promise<void>
+      softwareUpdate: (action: 'read' | 'automatic' | 'install', value?: boolean | string) => Promise<SoftwareStatus | null>
+      startup: (enabled?: boolean) => Promise<boolean | null>
+      audio: (action: AudioAction, value?: string | number) => Promise<AudioStatus>
+      display: (action: DisplayAction, id?: string) => Promise<DisplayStatus>
+      wireless: (request: { kind: 'wifi' | 'bluetooth'; action: WirelessAction; id?: string; password?: string }) => Promise<WirelessStatus>
+      powerConfig: (minutes?: number) => Promise<{ minutes: number; failed: boolean; vmware: boolean }>
+      powerPoll: () => Promise<number>
+      powerActivity: () => void
+      onPower: (callback: (event: 'suspend' | 'resume') => void) => () => void
       quickStatus: () => Promise<QuickStatus>
       changeQuick: (action: string, value?: string | number) => Promise<QuickStatus>
       platform: string
@@ -351,7 +384,7 @@ declare global {
       setAutomaticUpdates: (enabled: boolean) => Promise<boolean>
       updateStoreGame: (sourceId: number) => Promise<{ success: boolean; reason?: string; handedOff?: boolean }>
       getStoreUpdates: (force: boolean) => Promise<StoreCheck[]>
-      getSteamUpdates: () => Promise<{ automatic: boolean; updates: SteamUpdate[]; unavailable: boolean }>
+      getSteamUpdates: () => Promise<{ automatic: boolean; steamworks: SteamworksUpdate | null; updates: SteamUpdate[]; unavailable: boolean }>
       openSteamDownloads: () => Promise<{ success: boolean; error?: string }>
       getInstallQueue: () => Promise<InstallQueue>
       changeInstallQueue: (action: QueueAction, id?: number) => Promise<InstallQueue>

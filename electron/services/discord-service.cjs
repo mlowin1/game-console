@@ -1,3 +1,4 @@
+const { appDisplay } = require('./app-display.cjs')
 const { execFile, spawn } = require('node:child_process')
 const fs = require('node:fs')
 const os = require('node:os')
@@ -138,7 +139,8 @@ function launchDiscord({ spawnProcess = spawn, findExecutableImpl = findExecutab
   return new Promise((resolve, reject) => {
     let child
     try {
-      child = spawnProcess(executable, [], {
+      child = spawnProcess(executable, appDisplay().electron, {
+        env: appDisplay().env,
         detached: true,
         stdio: 'ignore',
       })

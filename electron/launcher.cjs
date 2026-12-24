@@ -74,19 +74,19 @@ async function launchGame(gameId, lifecycle = {}) {
       if (state !== 'launching') return
       updateSessionStatus(sessionId, 'running')
       state = 'running'
-      lifecycle.onStarted?.()
+      lifecycle.onStarted?.(source.title)
     },
     onExited() {
       if (state !== 'running') return
       endSession(sessionId)
       state = 'exited'
-      lifecycle.onExited?.()
+      lifecycle.onExited?.(method)
     },
     onFailed() {
       if (state === 'failed' || state === 'exited') return
       updateSessionStatus(sessionId, 'failed')
       state = 'failed'
-      lifecycle.onFailed?.()
+      lifecycle.onFailed?.(method)
     },
   }
 

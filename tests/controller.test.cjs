@@ -147,3 +147,33 @@ test('DualSense Options emits Menu once and PS is reserved for Steam', t => {
   assert.deepEqual(commands, ['menu'])
   assert.equal(getControllerMapping('Sony DualSense Motion Sensors').id, 'generic')
 })
+
+test('wake reopens the controller and ignores the old stream and repeat timer', t => {
+  const { controller, streams, commands } = setup(t)
+  streams[0].emit('open')
+  streams[0].emit('data', right)
+  const initial = commands.length
+  controller.reconnect()
+  streams[0].emit('data', select)
+  t.mock.timers.tick(500)
+  assert.equal(commands.length, initial)
+  streams[1].emit('open')
+  streams[1].emit('data', select)
+  assert.equal(commands.length, initial + 1)
+  assert.equal(controller.getStatus(), 'connected')
+})
+
+test('the overlay chord requires Create held before a fresh Options press', t => {
+  const stream = new EventEmitter()
+  stream.destroy = () => {}
+  const calls = []
+  const controller = startController({
+    discover: () => ({ supported: [device] }), open: () => stream,
+    onCommand: (command, button, chord) => calls.push([button, chord]),
+  })
+  t.after(() => controller.stop())
+  stream.emit('open')
+  for (const [button, value] of [[9,1],[9,0],[8,1],[9,1],[9,1],[9,0],[8,0],[9,1]])
+    stream.emit('data', event(1, button, value))
+  assert.deepEqual(calls, [[9,false],[8,false],[9,true],[9,false]])
+})

@@ -68,6 +68,6 @@ function createInstallQueue({ db, start, blocked = () => false }) {
       throw error
     } finally { starting = false }
   }
-  return { snapshot, change, tick }
+  return { snapshot, change, tick, busy: () => starting || setting.get()?.value === '1' }
 }
 module.exports = { createInstallQueue }

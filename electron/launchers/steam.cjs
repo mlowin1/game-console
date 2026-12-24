@@ -1,6 +1,6 @@
 const { spawn } = require('child_process')
 
-function launchSteam(launchTarget) {
+function launchSteam(launchTarget, start = spawn) {
   if (!launchTarget) {
     return {
       success: false,
@@ -18,9 +18,10 @@ function launchSteam(launchTarget) {
   console.log(`Launching Steam target: ${launchTarget}`)
 
   return new Promise((resolve) => {
-    const child = spawn(
+    const game = /^steam:\/\/(?:rungameid|run)\/([1-9]\d*)\/?$/.exec(launchTarget)
+    const child = start(
       'steam',
-      [launchTarget],
+      game ? ['-silent', '-applaunch', game[1]] : ['-silent', launchTarget],
       {
         detached: true,
         stdio: 'ignore',

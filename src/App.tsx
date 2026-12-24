@@ -1,3 +1,4 @@
+import SoftwareUpdates from './SoftwareUpdates'
 import ControllerKeyboard from './ControllerKeyboard'
 import { controlsIn, focusControl, moveFocus } from './navigation'
 import { recoveryFor, waitForRemoval, type Recovery } from './recovery'
@@ -28,6 +29,7 @@ import {
   Monitor,
   Network,
   Play,
+  Power,
   RefreshCw,
   Search,
   Settings,
@@ -56,6 +58,9 @@ import './App.css'
 import './orbit.css'
 import './Destinations.css'
 import { PlayerPicker, Portrait, usePlayers } from './Players'
+import { useIdlePower } from './IdlePower'
+import { AudioPanel, DisplayPanel } from './AudioDisplay'
+import Wireless from './Wireless'
 import { QuickPanel } from './QuickPanel'
 import './ConsoleMenus.css'
 import { cue, levelLabels, useFeedback } from './feedback'
@@ -331,13 +336,14 @@ function App() {
   const [managing, setManaging] = useState(false)
   const profiles = usePlayers()
   const { name: profileName, favorites, compact: compactMode, avatar } = profiles.player
-  const [menu, setMenu] = useState<'startup' | 'replay' | 'quick' | 'players' | 'new' | null>('startup')
+  const idlePower = useIdlePower()
+  const [menu, setMenu] = useState<'startup' | 'replay' | 'quick' | 'wifi' | 'bluetooth' | 'audio' | 'display' | 'players' | 'new' | null>('startup')
   const menuOrigin = useRef<HTMLElement | null>(null)
   const [editing, setEditing] = useState(false)
   function toggleFavorite(id: number) {
     profiles.change({ favorites: favorites.includes(id) ? favorites.filter(item => item !== id) : [...favorites, id] })
   }
-  function showMenu(next: 'quick' | 'players') {
+  function showMenu(next: 'quick' | 'wifi' | 'bluetooth' | 'audio' | 'display' | 'players') {
     if (!menu) menuOrigin.current = document.activeElement as HTMLElement
     setMenu(next)
   }
@@ -497,6 +503,13 @@ function App() {
     return () => window.clearInterval(timer)
   }, [trackingPatch])
 
+  const [steamworks, setSteamworks] = useState<SteamworksUpdate | null>(null)
+  const openSteamDownloads = async () => {
+    try {
+      const result = await window.launcher.openSteamDownloads()
+      if (!result.success) throw new Error(result.error)
+    } catch { setHubIssue({ message: 'Couldn’t open Steam. Check the client and try again.', services: true }) }
+  }
   const [steamUpdates, setSteamUpdates] = useState<SteamUpdate[]>([])
   const gameUpdates = [
     ...steamUpdates.map(update => ({ ...update, store: 'steam' as const })),
@@ -520,6 +533,12 @@ function App() {
     catch { setHubIssue({ message: 'Couldn’t save download settings. Try again.' }) }
     finally { setSavingUpdates(false) }
   }
+  const [startup, setStartup] = useState<boolean | null>(null)
+  const [savingStartup, setSavingStartup] = useState(false)
+  useEffect(() => {
+    window.launcher.startup().then(setStartup).catch(() =>
+      setHubIssue({ message: 'Couldn’t read the FinalForm startup entry.' }))
+  }, [])
   const [autoGames, setAutoGames] = useState(false)
   const [updateTick, refreshUpdates] = useState(0)
   const [requesting, setRequesting] = useState<string[]>([])
@@ -534,6 +553,7 @@ function App() {
         resultPending = result.updates.some(u => u.state === 'Requested' || u.state === 'Updating')
         if (!stopped) {
           setAutoGames(result.automatic)
+          setSteamworks(result.steamworks ?? null)
           setSteamUpdates(result.updates)
           setUpdateWarning(result.unavailable)
         }
@@ -582,6 +602,7 @@ function App() {
     }
   }
   const [eaHandoff, setEaHandoff] = useState(false)
+  const [pendingTasks, setPendingTasks] = useState<number[]>([])
   const [startingInstalls, setStartingInstalls] = useState<number[]>([])
   const refreshDownloads = useRef<() => Promise<void>>(async () => {})
   const [downloadWarning, setDownloadWarning] = useState(false)
@@ -1127,9 +1148,21 @@ function App() {
     } else pendingFocus.current = '[data-entry="search"]'
   }
 
+  const powerEvent = useEffectEvent((event: 'suspend' | 'resume') => {
+    idlePower.activity()
+    if (menu === 'quick') dismissMenu()
+    if (event === 'resume') {
+      refreshUpdates(n => n + 1)
+      void refreshDownloads.current()
+    }
+  })
+  useEffect(() => window.launcher.onPower(event => powerEvent(event)), [])
+
   const handleController = useEffectEvent((command: ControllerCommand) => {
+    if (idlePower.activity()) return
     const dialog = document.querySelector('[role="dialog"]')
     if (dialog?.matches('.pad-overlay')) {
+      if (command === 'back') { dialog.querySelector<HTMLButtonElement>('.pad-heading button')?.click(); return }
       const shortcut = dialog.querySelector<HTMLButtonElement>('[data-edit="' + command + '"]')
       if (shortcut) { shortcut.click(); return }
       if (command === 'menu') { dialog.querySelector<HTMLButtonElement>('.pad-accept')?.click(); return }
@@ -1142,13 +1175,13 @@ function App() {
     }
     if (menu && command === 'back') {
       if (menu === 'new') setMenu('players')
-      else if (menu === 'quick') document.querySelector<HTMLButtonElement>('[data-quick-back]')?.click()
+      else if (menu === 'quick' || menu === 'wifi' || menu === 'bluetooth' || menu === 'audio' || menu === 'display') document.querySelector<HTMLButtonElement>('[data-quick-back]')?.click()
       else dismissMenu()
       return
     }
-    if (menu === 'quick' && document.activeElement?.matches('.volume-row') &&
+    if ((menu === 'quick' || menu === 'audio') && document.activeElement?.matches('.volume-row') &&
         (command === 'left' || command === 'right')) {
-      document.querySelector<HTMLButtonElement>(command === 'left' ? '[data-volume="-5"]' : '[data-volume="5"]')?.click()
+      document.activeElement.parentElement?.querySelector<HTMLButtonElement>(command === 'left' ? '[data-volume="-5"]' : '[data-volume="5"]')?.click()
       return
     }
     if (command === 'back') {
@@ -1298,7 +1331,7 @@ function App() {
    * Install game.
    */
   async function handleInstall(gameId: number, sourceId?: number) {
-    if (startingInstalls.includes(gameId)) return
+    if (startingInstalls.includes(gameId) || pendingTasks.includes(gameId)) return
     setLibraryMessage(null)
     setHubIssue(null)
     setStartingInstalls(ids => [...ids, gameId])
@@ -1615,6 +1648,7 @@ function App() {
       ? filteredGames.find(game => game.id === focusId) ?? filteredGames[0] : null
     return (
       <>
+        {idlePower.warning}
         {(menu === 'startup' || menu === 'replay') && <Startup
           replay={menu === 'replay'} controller={controllerLabel} connected={controllerReady}
           profiles={profiles} message={hubIssue?.message || libraryMessage}
@@ -1625,6 +1659,9 @@ function App() {
               pendingFocus.current = '.replay-setup'
             } else setMenu('players')
           }} />}
+        {(menu === 'wifi' || menu === 'bluetooth') && <Wireless kind={menu} back={dismissMenu} />}
+        {menu === 'audio' && <AudioPanel back={dismissMenu} />}
+        {menu === 'display' && <DisplayPanel back={dismissMenu} />}
         {menu === 'quick' && <QuickPanel name={profileName} avatar={avatar} controller={controllerLabel}
           close={dismissMenu} switchPlayer={() => showMenu('players')} settings={goSettings} />}
         {menu === 'players' && <PlayerPicker model={profiles} cancel={dismissMenu}
@@ -1655,7 +1692,7 @@ function App() {
               >
                 <Icon size={18} />
                 <span>{item.label}</span>
-                {item.id === 'downloads' && (activeDownloads.length > 0 || installQueue.items.length > 0 || gameUpdates.length > 0) && (
+                {item.id === 'downloads' && (activeDownloads.length > 0 || installQueue.items.length > 0 || gameUpdates.length > 0 || steamworks) && (
                   <span className="nav-live-dot" />
                 )}
               </button>
@@ -1799,6 +1836,8 @@ function App() {
   }
 
   async function updateTask(task: DownloadTask, action: 'cancel' | 'dismiss') {
+    if (pendingTasks.includes(task.game_id) || startingInstalls.includes(task.game_id)) return
+    setPendingTasks(ids => [...ids, task.game_id])
     setHubIssue(null)
     setLibraryMessage(null)
     try {
@@ -1813,6 +1852,7 @@ function App() {
       setHubIssue(recoveryFor(error, 'download'))
     } finally {
       await refreshDownloads.current()
+      setPendingTasks(ids => ids.filter(id => id !== task.game_id))
     }
   }
 
@@ -2273,7 +2313,7 @@ function App() {
     )
   }
 
-  function renderUpdateButton(update: (typeof gameUpdates)[number]) {
+  function renderUpdateButton(update: (typeof gameUpdates)[number] | { store: 'steam'; id: null; appId: '228980'; title: string; state: string }) {
     const key = update.store === 'steam' ? update.appId : 'source-' + update.sourceId
     const progress = 'progress' in update && update.progress ? ' ' + Math.floor(update.progress) + '%' : ''
     const busy = requesting.includes(key) || update.state === 'Requested' || update.state === 'Updating'
@@ -2457,6 +2497,9 @@ function App() {
               key={filter.id}
               className={libraryFilter === filter.id ? 'filter-tab active' : 'filter-tab'}
               data-controller-focus
+              data-pad-up={librarySearch ? '.all-games-heading button' : '.hub-nav-item.active'}
+              data-pad-right={filter === filters.at(-1) ? '.sort-button' : undefined}
+              data-pad-down=".library-all-section .hub-game-card"
               aria-pressed={libraryFilter === filter.id}
               onClick={() => setLibraryFilter(filter.id)}
             >
@@ -2468,9 +2511,9 @@ function App() {
           <SlidersHorizontal size={16} />
           <span>Sort</span>
           <div className="sort-buttons">
-            <button className={sortBy === 'recent' ? 'sort-button active' : 'sort-button'} data-controller-focus aria-label="Sort by recently added" onClick={() => setSortBy('recent')}><Clock3 size={15} /></button>
-            <button className={sortBy === 'title' ? 'sort-button active' : 'sort-button'} data-controller-focus aria-label="Sort by title" onClick={() => setSortBy('title')}><List size={15} /></button>
-            <button className={sortBy === 'installed' ? 'sort-button active' : 'sort-button'} data-controller-focus aria-label="Sort installed games first" onClick={() => setSortBy('installed')}><CircleCheck size={15} /></button>
+            <button data-pad-up=".all-games-heading button, [data-entry=search]" className={sortBy === 'recent' ? 'sort-button active' : 'sort-button'} data-controller-focus aria-label="Sort by recently added" onClick={() => setSortBy('recent')}><Clock3 size={15} /></button>
+            <button data-pad-up=".all-games-heading button, [data-entry=search]" className={sortBy === 'title' ? 'sort-button active' : 'sort-button'} data-controller-focus aria-label="Sort by title" onClick={() => setSortBy('title')}><List size={15} /></button>
+            <button data-pad-up=".all-games-heading button, [data-entry=search]" className={sortBy === 'installed' ? 'sort-button active' : 'sort-button'} data-controller-focus aria-label="Sort installed games first" onClick={() => setSortBy('installed')}><CircleCheck size={15} /></button>
           </div>
         </div>
       </div>
@@ -3184,7 +3227,7 @@ function App() {
           )}
           {settingsTab === 'game' && (
             <div className="settings-panel">
-              <div className="setting-row"><span className="setting-icon"><SlidersHorizontal size={18} /></span><div><strong>Default library order</strong><p>Choose how the library is organized.</p></div><div className="segmented-control"><button data-controller-focus className={sortBy === 'recent' ? 'selected' : ''} onClick={() => setSortBy('recent')}>Recent</button><button data-controller-focus className={sortBy === 'title' ? 'selected' : ''} onClick={() => setSortBy('title')}>Title</button></div></div>
+              <div className="setting-row"><span className="setting-icon"><SlidersHorizontal size={18} /></span><div><strong>Default library order</strong><p>Choose how the library is organized.</p></div><div className="segmented-control"><button data-controller-focus data-pad-up=".all-games-heading button, [data-entry=search]" className={sortBy === 'recent' ? 'selected' : ''} onClick={() => setSortBy('recent')}>Recent</button><button data-controller-focus data-pad-up=".all-games-heading button, [data-entry=search]" className={sortBy === 'title' ? 'selected' : ''} onClick={() => setSortBy('title')}>Title</button></div></div>
             </div>
           )}
           {settingsTab === 'system' && (
@@ -3194,6 +3237,40 @@ function App() {
                 <div><strong>First-time setup</strong><p>Replay the startup animation and review your setup.</p></div>
                 <button className="quiet-action replay-setup" data-controller-focus
                   onClick={() => setMenu('replay')}>Replay setup</button>
+              </div>
+              <div className="setting-row">
+                <span className="setting-icon"><Gamepad2 size={18} /></span>
+                <div><strong>In-game overlay</strong>
+                  <p>Hold Create and press Options, or press Ctrl + Shift + F10. Pause your game first.</p></div>
+                <button className="quiet-action" data-controller-focus onClick={() => void window.launcher.previewGameOverlay()}>Preview overlay</button>
+              </div>
+              <SoftwareUpdates />
+              {idlePower.settings}
+              {startup !== null && <div className="setting-row">
+                <span className="setting-icon"><Power size={18} /></span>
+                <div><strong>Start FinalForm at sign-in</strong>
+                  <p>Open the console automatically when you sign in to Linux.</p></div>
+                <button role="switch" aria-label="Start FinalForm at sign-in" aria-checked={startup}
+                  className={startup ? 'toggle-switch on' : 'toggle-switch'} data-controller-focus
+                  aria-disabled={savingStartup} onClick={async () => {
+                    if (savingStartup) return
+                    setSavingStartup(true)
+                    try { setStartup(await window.launcher.startup(!startup)) }
+                    catch { setHubIssue({ message: 'Couldn’t save startup preferences. Check Linux startup applications.' }) }
+                    finally { setSavingStartup(false) }
+                  }}><span /></button>
+              </div>}
+              <div className="setting-row">
+                <span className="setting-icon"><SlidersHorizontal size={18} /></span>
+                <div><strong>Audio and display</strong><p>Manage speakers, microphone, resolution and refresh rate.</p></div>
+                <button className="quiet-action" data-controller-focus onClick={() => showMenu('audio')}>Audio</button>
+                <button className="quiet-action" data-controller-focus onClick={() => showMenu('display')}>Display</button>
+              </div>
+              <div className="setting-row">
+                <span className="setting-icon"><Network size={18} /></span>
+                <div><strong>Wireless connections</strong><p>Join a network or pair a controller, headset or accessory.</p></div>
+                <button className="quiet-action" data-controller-focus onClick={() => showMenu('wifi')}>Wi-Fi</button>
+                <button className="quiet-action" data-controller-focus onClick={() => showMenu('bluetooth')}>Bluetooth</button>
               </div>
               <div className="setting-row tailscale-setting-row">
                 <span className="setting-icon"><Network size={18} /></span>
@@ -3255,6 +3332,7 @@ function App() {
           const cancelled = task.state === 'cancelled'
           const failure = failed ? recoveryFor(task.error, 'install') : null
 
+          const busy = pendingTasks.includes(task.game_id) || startingInstalls.includes(task.game_id)
           return (
             <article className={`download-task ${failed ? 'failed' : ''} ${cancelled ? 'cancelled' : ''}`} key={task.source_id}>
               {downloadArt(task.game_id, task.cover_image)}
@@ -3274,10 +3352,10 @@ function App() {
               </div>
               <div className="download-task-actions">
                 {active && (task.store === 'epic' || task.store === 'gog') && (
-                  <button className="download-action danger" data-controller-focus onClick={() => updateTask(task, 'cancel')}>Cancel</button>
+                  <button className="download-action danger" data-controller-focus disabled={busy} onClick={() => updateTask(task, 'cancel')}>Cancel</button>
                 )}
                 {active && task.external && (
-                  <button className="download-action subtle" data-controller-focus onClick={() => updateTask(task, 'dismiss')}>Stop tracking</button>
+                  <button className="download-action subtle" data-controller-focus disabled={busy} onClick={() => updateTask(task, 'dismiss')}>Stop tracking</button>
                 )}
                 {active && task.store === 'steam' && !task.external && (
                   <span className="steam-cancel-note">Cancel in Steam</span>
@@ -3285,8 +3363,8 @@ function App() {
                 {failure?.services && <button className="download-action" data-controller-focus onClick={openServices}>Services</button>}
                 {(failed || cancelled) && (
                   <>
-                    <button className="download-action" data-controller-focus disabled={startingInstalls.includes(task.game_id)} onClick={() => handleInstall(task.game_id, task.source_id)}>Retry</button>
-                    <button className="download-action subtle" data-controller-focus onClick={() => updateTask(task, 'dismiss')}>Dismiss</button>
+                    <button className="download-action" data-controller-focus disabled={busy} onClick={() => handleInstall(task.game_id, task.source_id)}>Retry</button>
+                    <button className="download-action subtle" data-controller-focus disabled={busy} onClick={() => updateTask(task, 'dismiss')}>Dismiss</button>
                   </>
                 )}
               </div>
@@ -3373,8 +3451,8 @@ function App() {
               <section className="downloads-summary">
                 <div>
 
-                  <h2>{downloadWarning ? 'Refreshing downloads…' : activeDownloads.length ? 'Downloads in progress' : installQueue.items.length ? 'Games queued' : downloadTasks.some(task => task.state === 'failed' || task.state === 'cancelled') ? 'Tasks need attention' : gameUpdates.length ? 'Updates available' : checkingStores ? 'Checking for updates…' : updateWarning || incomplete ? 'Update check incomplete' : 'All caught up'}</h2>
-                  <p>{downloadWarning ? 'Last known status shown. FinalForm will retry automatically.' : installQueue.items.length ? `${installQueue.items.length} waiting · ${installQueue.running ? 'Queue on' : 'Queue paused'}` : downloadTasks.length > 0 ? `${downloadTasks.length} current or recent task${downloadTasks.length === 1 ? '' : 's'}` : gameUpdates.length ? 'Select a game to see its details.' : checkingStores ? 'Checking installed games.' : incomplete || updateWarning ? 'Some games could not be checked.' : 'Your installed games are up to date.'}</p>
+                  <h2>{downloadWarning ? 'Refreshing downloads…' : activeDownloads.length ? 'Downloads in progress' : installQueue.items.length ? 'Games queued' : downloadTasks.some(task => task.state === 'failed' || task.state === 'cancelled') ? 'Tasks need attention' : gameUpdates.length || steamworks ? 'Updates available' : checkingStores ? 'Checking for updates…' : updateWarning || incomplete ? 'Update check incomplete' : 'All caught up'}</h2>
+                  <p>{downloadWarning ? 'Last known status shown. FinalForm will retry automatically.' : installQueue.items.length ? `${installQueue.items.length} waiting · ${installQueue.running ? 'Queue on' : 'Queue paused'}` : downloadTasks.length > 0 ? `${downloadTasks.length} current or recent task${downloadTasks.length === 1 ? '' : 's'}` : steamworks ? 'Select Update to request the Steamworks download.' : gameUpdates.length ? 'Select a game to see its details.' : checkingStores ? 'Checking installed games.' : incomplete || updateWarning ? 'Some games could not be checked.' : 'Your installed games are up to date.'}</p>
                 </div>
                 <span className="download-summary-icon"><ArrowDownToLine size={23} /></span>
               </section>
@@ -3403,7 +3481,7 @@ function App() {
               </section>}
               <section className="game-updates" aria-label="Game updates">
                 <div className="section-heading">
-                  <h2>Game updates ({gameUpdates.length})</h2>
+                  <h2>{steamworks ? 'Updates' : 'Game updates'} ({gameUpdates.length + Number(!!steamworks)})</h2>
                   <button className="quiet-action" data-controller-focus aria-disabled={checkingStores}
                     onClick={() => {
                       if (checkingStores) return
@@ -3435,13 +3513,19 @@ function App() {
                     </div>
                   )
                 })}
-                {steamUpdates.length > 0 && (
-                  <button className="quiet-action" data-controller-focus onClick={async () => {
-                    try {
-                      const result = await window.launcher.openSteamDownloads()
-                      if (!result.success) throw new Error(result.error)
-                    } catch { setHubIssue({ message: 'Couldn’t open Steam. Check the client and try again.', services: true }) }
-                  }}>Open Steam downloads <ExternalLink size={15} /></button>
+                {steamworks && <div className="patch-entry">
+                  <div className="patch-row steamworks-update">
+                    <PlatformLogo store="steam" className="pill-logo" />
+                    <strong>Steamworks Common Redistributables</strong>
+                    <span>Steam component · {steamworks.state}
+                      {steamworks.scheduledAt && ' · ' + new Date(steamworks.scheduledAt * 1000).toLocaleString()}
+                    </span>
+                  </div>
+                  {renderUpdateButton({ store: 'steam', appId: '228980', id: null,
+                    title: 'Steamworks Common Redistributables', state: steamworks.state })}
+                </div>}
+                {(steamUpdates.length > 0 || steamworks) && (
+                  <button className="quiet-action" data-controller-focus onClick={openSteamDownloads}>Open Steam downloads <ExternalLink size={15} /></button>
                 )}
               </section>
 

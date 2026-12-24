@@ -1,0 +1,27 @@
+const test = require('node:test')
+const assert = require('node:assert/strict')
+const fs = require('node:fs')
+const path = require('node:path')
+const { spawnSync } = require('node:child_process')
+
+test('session selects Gamescope for GPU, Weston for CPU and rejects missing backends', t => {
+  const home = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'ff-session-'))
+  t.after(() => fs.rmSync(home, { recursive: true, force: true }))
+  const dir = path.join(home, '.local/share/finalform-test/current')
+  const electron = path.join(dir, 'node_modules/electron/dist/electron')
+  fs.mkdirSync(path.dirname(electron), { recursive: true })
+  fs.mkdirSync(path.join(dir, 'dist'))
+  fs.writeFileSync(path.join(dir, 'dist/index.html'), '')
+  const stub = (file, body = 'exit 1') => fs.writeFileSync(path.resolve(home, file), '#!/bin/sh\n' + body, { mode: 0o700 })
+  for (const file of ['Xwayland', 'weston', 'cage', 'gamescope', electron]) stub(file)
+  fs.symlinkSync('/usr/bin/grep', path.join(home, 'grep'))
+  stub('timeout', 'shift; exec "$@"')
+  stub('vulkaninfo', 'echo "deviceType = PHYSICAL_DEVICE_TYPE_$GPU"')
+  const check = GPU => spawnSync('/bin/bash', ['scripts/session.sh', '--check'], {
+    encoding: 'utf8', env: { HOME: home, GPU, PATH: home }
+  })
+  assert.match(check('DISCRETE_GPU').stdout, /session: gamescope/)
+  assert.match(check('CPU').stdout, /session: weston/)
+  fs.unlinkSync(path.join(home, 'weston'))
+  assert.equal(check('CPU').status, 1)
+})

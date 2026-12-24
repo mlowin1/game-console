@@ -123,3 +123,19 @@ test('native executable reports spawn and clean exit', async () => {
     clearTimeout(keepAlive)
   }
 })
+
+test('Steam starts the game silently without navigating to its library', async () => {
+  const { launchSteam } = require('../electron/launchers/steam.cjs')
+  const { EventEmitter } = require('node:events')
+  const calls = []
+  const start = (exe, args) => {
+    calls.push([exe, ...args])
+    const child = Object.assign(new EventEmitter(), { unref() {} })
+    queueMicrotask(() => child.emit('spawn'))
+    return child
+  }
+  assert.equal((await launchSteam('steam://rungameid/606150', start)).success, true)
+  assert.equal((await launchSteam('steam://run/42/', start)).success, true)
+  assert.equal((await launchSteam('invalid', start)).success, false)
+  assert.deepEqual(calls, [['steam', '-silent', '-applaunch', '606150'], ['steam', '-silent', '-applaunch', '42']])
+})

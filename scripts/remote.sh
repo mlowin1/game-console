@@ -20,13 +20,21 @@ case "$1" in
   logs) exec journalctl --user -u "$unit" -n 80 -f ;;
   diagnostics) uname -smr; df -h "$HOME"; node -v; npm -v; systemctl --user show "$unit" -p ActiveState -p Result -p MainPID; exit ;;
   status) readlink "$root/current" || true; exec systemctl --user status "$unit" --no-pager ;;
-  deploy|restart|rollback) check ;;
+  login)
+    # The desktop may still be exporting its display to the user manager.
+    for ((waited=0; waited<30; waited++)); do
+      if systemctl --user show-environment | grep -Eq '^(DISPLAY|WAYLAND_DISPLAY)=.+'; then break; fi
+      sleep 1
+    done
+    ((waited < 30)) || exit 1
+    ;;
+  deploy|stage|apply|restart|rollback) check ;;
   *) exit 2 ;;
 esac
 
 mkdir -p "$root/releases"
 exec 9>"$root/lock"
-flock -n 9 || { echo "Another update is in progress"; exit 1; }
+flock -n 9 || { echo "Exit the console session or wait for the current update"; exit 1; }
 old=$(readlink "$root/current" || true)
 
 start() {
@@ -44,7 +52,7 @@ start() {
   fi
   systemd-run --user --collect --unit="$unit" --working-directory="$dir" \
     --setenv="FINALFORM_RELEASE=$token" --setenv=GAME_CONSOLE_MODE=1 \
-    --setenv="PATH=$PATH" --property=Restart=on-failure --property=RestartSec=3 \
+    --setenv="PATH=$PATH" --property=PartOf=graphical-session.target --property=Restart=on-failure --property=RestartSec=3 \
     "$dir/node_modules/electron/dist/electron" "$@" || return 1
   for ((i=0; i<45; i++)); do
     if [[ -f "$dir/.ready" && $(cat "$dir/.ready") == "$token" ]] &&
@@ -58,12 +66,16 @@ start() {
 }
 
 case "$1" in
-  deploy)
+  deploy|stage)
     target=$(mktemp -d "$root/releases/$(date -u +%Y%m%dT%H%M%SZ)-XXXXXX")
     cd "$target"
     tar -xzf -
     if [[ -n "$old" && -x "$old/node_modules/electron/dist/electron" ]] &&
-       cmp -s package-lock.json "$old/package-lock.json" && cmp -s package.json "$old/package.json"; then
+       cmp -s package-lock.json "$old/package-lock.json" && node -e '
+         const a = require("./package.json"), b = require(process.argv[1])
+         for (const k of ["dependencies","devDependencies","optionalDependencies","overrides"])
+           if (JSON.stringify(a[k]) !== JSON.stringify(b[k])) process.exit(1)
+       ' "$old/package.json"; then
       ln -s "$(readlink -f "$old/node_modules")" node_modules
     else
       deps=$(mktemp -d "$root/deps-XXXXXX")
@@ -75,11 +87,31 @@ case "$1" in
       )
       ln -s "$deps/node_modules" node_modules
     fi
+    if [[ "$1" == stage ]]; then
+      [[ -f "$old/scripts/updates.sh" && -f dist/index.html && -f electron/main.cjs ]]
+      find dist electron scripts public package*.json -type f -print0 | sort -z | xargs -0 sha256sum > .manifest
+      basename "$target" > "$old/.pending.tmp"
+      mv -f "$old/.pending.tmp" "$old/.pending"
+      echo "Staged: $target"
+      exit 0
+    fi
     ;;
-  restart) target=$old ;;
+  login)
+    # Under the deployment lock, a second login must never interrupt play.
+    if systemctl --user is-active --quiet "$unit"; then exit 0; fi
+    target=$old
+    ;;
+  restart|apply) target=$old ;;
   rollback) target=$(readlink "$root/previous" || true) ;;
 esac
-[[ -n "$target" && -x "$target/node_modules/electron/dist/electron" ]] ||
+if [[ "$1" == login || "$1" == restart || "$1" == apply ]]; then
+  if [[ -f "$old/scripts/updates.sh" ]]; then
+    source "$old/scripts/updates.sh"
+    select_update "$1" "${2:-}"
+  fi
+  if [[ "$1" == apply && "${target:-}" == "$old" ]]; then exit 1; fi
+fi
+[[ -n "${target:-}" && -x "$target/node_modules/electron/dist/electron" ]] ||
   { echo "No usable release for $1"; exit 1; }
 
 if ! start "$target"; then
@@ -93,7 +125,15 @@ if ! start "$target"; then
   exit 1
 fi
 if [[ -n "$old" && "$old" != "$target" ]]; then
-  ln -sfn "$old" "$root/previous"
+  if [[ -f "$old/scripts/updates.sh" ]]; then
+    source "$old/scripts/updates.sh"
+    promote_update
+    rm -f "$old/.pending"
+  else
+    ln -sfn "$old" "$root/previous"
+    ln -sfn "$target" "$root/current"
+  fi
+else
+  ln -sfn "$target" "$root/current"
 fi
-ln -sfn "$target" "$root/current"
 echo "Healthy: $target"

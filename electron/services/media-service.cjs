@@ -1,7 +1,16 @@
+const { appDisplay } = require('./app-display.cjs')
 const { execFile, spawn } = require('node:child_process')
 const fs = require('node:fs')
 const os = require('node:os')
 const path = require('node:path')
+
+function raiseWindow(id, pid) {
+  const args = [path.join(__dirname, 'raise-window.py'), id]
+  if (pid) args.push(String(pid))
+  return new Promise(resolve => execFile('python3', args, {
+    env: { ...process.env, GDK_BACKEND: 'x11' }, timeout: 3000
+  }, error => resolve(!error)))
+}
 
 const STREAMING_SERVICES = Object.freeze({
   'netflix': 'https://www.netflix.com',
@@ -259,7 +268,10 @@ function openServiceWindow(id, url, {
   const existing = kioskProcesses.get(id)
   if (existing && existing.exitCode === null && !existing.killed) {
     activeKioskId = id
-    return Promise.resolve({ player: 'kiosk', url })
+    return raiseWindow(id, existing.pid).then(raised => {
+      if (!raised) throw new Error('Could not restore the streaming window. Close it and try again.')
+      return { player: 'kiosk', url }
+    })
   }
 
   const profilePath = path.join(profileRoot, id)
@@ -270,12 +282,13 @@ function openServiceWindow(id, url, {
     let child
     try {
       child = spawnProcess('firefox', [
-        '--new-instance',
+        '--new-instance', '--class', 'FinalForm-' + id,
         '--profile',
         profilePath,
         '--kiosk',
         url,
       ], {
+        env: process.env.DISPLAY ? { ...appDisplay().env, MOZ_ENABLE_WAYLAND: '0' } : process.env,
         detached: true,
         stdio: 'ignore',
       })
@@ -284,23 +297,26 @@ function openServiceWindow(id, url, {
       return
     }
 
-    let settled = false
-    child.once('error', (error) => {
-      if (settled) return
-      settled = true
-      reject(error)
-    })
-    child.once('spawn', () => {
-      if (settled) return
-      settled = true
+    child.once('error', reject)
+    child.once('spawn', async () => {
       child.unref()
       kioskProcesses.set(id, child)
-      activeKioskId = id
       child.once('exit', () => {
-        if (kioskProcesses.get(id) === child) kioskProcesses.delete(id)
+        if (kioskProcesses.get(id) !== child) return
+        kioskProcesses.delete(id)
         if (activeKioskId === id) activeKioskId = null
+        reject(new Error('Browser closed before its window appeared.'))
       })
-      resolve({ player: 'kiosk', url })
+      for (let attempt = 0; attempt < 12; attempt++) {
+        await new Promise(done => setTimeout(done, 300))
+        if (kioskProcesses.get(id) !== child) return reject(new Error('Browser closed.'))
+        if (await raiseWindow(id, child.pid)) {
+          activeKioskId = id
+          return resolve({ player: 'kiosk', url })
+        }
+      }
+      if (kioskProcesses.get(id) === child) terminateKioskProcess(child)
+      reject(new Error('Browser window unavailable.'))
     })
   })
 }
@@ -309,7 +325,7 @@ function launchNativeApp(command, args, spawnProcess) {
   return new Promise((resolve, reject) => {
     let child
     try {
-      child = spawnProcess(command, args, { detached: true, stdio: 'ignore' })
+      child = spawnProcess(command, args, { env: appDisplay().env, detached: true, stdio: 'ignore' })
     } catch (error) {
       reject(error)
       return
@@ -341,7 +357,7 @@ async function openStreamingService(id, {
   if (id === 'spotify') {
     const executable = findExecutableImpl('spotify')
     if (executable) {
-      await launchNativeApp(executable, [], spawnProcess)
+      await launchNativeApp(executable, appDisplay().electron, spawnProcess)
       return { player: 'desktop', url }
     }
 
@@ -349,7 +365,7 @@ async function openStreamingService(id, {
     if (snap) {
       try {
         await execFileResult(execFileImpl, snap, ['list', 'spotify'])
-        await launchNativeApp(snap, ['run', 'spotify'], spawnProcess)
+        await launchNativeApp(snap, ['run', 'spotify', ...appDisplay().electron], spawnProcess)
         return { player: 'desktop', url }
       } catch {}
     }
@@ -378,7 +394,7 @@ async function openJellyfin(value, {
   } catch {
     throw new Error('Install Jellyfin Desktop to open this server.')
   }
-  await launchNativeApp(flatpak, ['run', JELLYFIN_FLATPAK_ID], spawnProcess)
+  await launchNativeApp(flatpak, ['run', ...appDisplay().flatpak, JELLYFIN_FLATPAK_ID], spawnProcess)
   return { player: 'flatpak', url }
 }
 
@@ -431,5 +447,6 @@ module.exports = {
   openJellyfin,
   openServiceWindow,
   openStreamingService,
+  raiseWindow,
   validateJellyfinUrl,
 }

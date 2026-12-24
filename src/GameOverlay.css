@@ -1,0 +1,35 @@
+.game-panel {
+  min-height: 100vh;
+  padding: clamp(18px, 5vw, 32px);
+  background: radial-gradient(ellipse at top right, #153757, transparent 65%), #09152c;
+  color: #f1f8ff;
+  font: 16px/1.35 Arial, sans-serif;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 12px;
+  border: 1px solid #345275;
+}
+.game-panel :is(header, button, p) { display: flex; align-items: center; gap: 10px }
+.game-panel header { font-weight: 800; font-size: 13px; letter-spacing: .12em; color: #48e3e4 }
+.game-panel header span { flex: 1 }
+.game-panel :is(time, small) { color: #d8e9ff; letter-spacing: 0; font-weight: 500; font-size: 14px }
+.game-panel section { margin: 12px 0 }
+.game-panel h1 { margin: 0; font-size: 27px; letter-spacing: -.04em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
+.game-panel :is(p, footer) { font-size: 14px; color: #b7cee7; margin: 6px 0 0 }
+.game-panel button { font: inherit; font-weight: 600; cursor: pointer; background: #172e4e; color: inherit;
+  border: 1px solid #97c0f21f; padding: 16px; border-radius: 12px; width: 100%; min-height: 54px }
+.game-panel button:disabled { opacity: .55; cursor: default }
+.game-panel button:enabled:hover { background: #204470 }
+.game-panel button:focus { outline: 3px solid #60eef0; outline-offset: 2px; background: #19436a }
+.game-panel button svg { width: 20px; height: 20px; flex: none }
+.game-panel b { color: #b1d9ff; font-size: 14px; margin-left: auto; white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
+.game-panel meter { flex: 1; min-width: 30px; width: 0 }
+.game-panel meter::-webkit-meter-bar { background: #48648b; border: none }
+.game-panel meter::-webkit-meter-optimum-value { background: #47e5dd }
+.game-panel footer { font-size: 13px; text-align: center; margin-top: 12px }
+@media (max-height: 490px) {
+  .game-panel { gap: 7px; padding: 10px }
+  .game-panel section { margin: 2px 0 }
+  .game-panel button { padding: 9px; min-height: 40px }
+}

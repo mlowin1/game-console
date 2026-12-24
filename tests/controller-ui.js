@@ -15,16 +15,26 @@ window.AudioContext = class {
 }
 const storesOpened = []
 let quickVolume = 40
+let gain = 55
+let displayMode = 'a'
+let wirelessCalls = []
+let paired = false
 let offline = false
 let notifyController
+let sleepMinutes = 0
+let powerEvent
 let quickWrites = 0
-const quickStatus = () => ({ volume: quickVolume, muted: false, outputs: [{ id: '54', label: 'Speakers', active: true }],
+let vmware = false
+const quickStatus = () => ({ vmware, session: 'gamescope', volume: quickVolume, muted: false, outputs: [{ id: '54', label: 'Speakers', active: true }],
   mode: 'balanced', modes: ['balanced', 'power-saver'], network: ['ethernet'], battery: 75 })
 let command
 let refresh
 let restores = 0
 let covers = 0
+let loginStartup = false
 let mutations = 0
+let dismissed = false
+let finishRetry
 let policy = { label: 'Any time', allowed: true, reduced: false }
 let autoGames = false
 let installQueue = { running: false, items: [] }
@@ -35,7 +45,36 @@ const games = Array.from({ length: 16 }, (_, i) => ({
   id: i + 1, title: i === 0 ? 'Quest' : 'Example ' + i,
   installed: i % 2, stores: i % 2 ? 'steam' : 'epic',
 }))
+let automatic = true
 window.launcher = new Proxy({
+  softwareUpdate: async (action, value) => {
+    if (action === 'automatic') automatic = value
+    return { current: 'current', pending: 'new', automatic, busy: false, session: false }
+  },
+  startup: async enabled => { loginStartup = enabled ?? loginStartup; return loginStartup },
+  wireless: async ({ kind, action, id, password }) => {
+    if (action !== 'read') wirelessCalls.push([kind, action, id])
+    if (action === 'pair') paired = true
+    if (action === 'connect' && password !== 'qqqqqqqq') return { error: 'Wrong password' }
+    return kind === 'wifi'
+      ? { enabled: true, device: 'wlan', items: [{ id: 'ap', name: 'Test Wi-Fi', signal: 84,
+          security: 'WPA', connected: action === 'connect' }] }
+      : { enabled: true, items: [{ id: 'pad', address: '12:34:56:78:90:AB', name: 'Test pad', connected: paired, paired }] }
+  },
+  audio: async (action, value) => {
+    if (action === 'gain') gain = value
+    return { ...quickStatus(), gain, micMuted: false, inputs: [{ id: '55', label: 'Mic', active: true }] }
+  },
+  display: async (action, id) => {
+    if (action === 'keep') displayMode = id
+    return { scope: 'Linux desktop', name: 'Virtual-1', editable: true, pending: action === 'preview',
+      modes: ['a', 'b'].map(key => ({ id: key, width: key === 'a' ? 1280 : 1920, height: key === 'a' ? 720 : 1080,
+        hz: 60, current: key === (action === 'preview' ? id : displayMode) })) }
+  },
+  powerConfig: async value => { sleepMinutes = value ?? sleepMinutes; return { minutes: sleepMinutes, failed: false } },
+  powerPoll: async () => 0,
+  powerActivity: () => {},
+  onPower: listener => { powerEvent = listener; return () => { powerEvent = null } },
   quickStatus: async () => offline ? { ...quickStatus(), network: [] } : quickStatus(),
   changeQuick: async (action, value) => {
     quickWrites++
@@ -77,8 +116,8 @@ window.launcher = new Proxy({
     { store: 'epic', checked: 1, total: 1, updates: [{ sourceId: 3, id: 3, title: 'Example 2', store: 'epic', state: 'Update available' }] },
     { store: 'gog', checked: 0, total: 1, updates: [] }, { store: 'ea', checked: 0, total: 0, updates: [] },
   ],
-  getSteamUpdates: async () => ({ automatic: autoGames, unavailable: false, updates: [
-    { id: 2, title: 'Example 1', appId: '42', state: requested ? 'Requested' : 'Paused', paused: true, downloadedBytes: 0, totalBytes: 4096 },
+  getSteamUpdates: async () => ({ steamworks: { state: 'Scheduled', scheduledAt: 1799067137 }, automatic: autoGames, unavailable: false, updates: [
+    { id: 2, title: 'Example 1', appId: '42', state: requested === '42' ? 'Requested' : 'Paused', paused: true, downloadedBytes: 0, totalBytes: 4096 },
   ] }),
   getInstallQueue: async () => installQueue,
   changeInstallQueue: async (action, id) => {
@@ -90,13 +129,21 @@ window.launcher = new Proxy({
   },
   getDownloadTasks: async () => [{ source_id: 15, game_id: 15, store: 'gog', title: 'Example 14', state: 'downloading',
     phase: 'Downloading', progress: 25, downloadedBytes: 1048576, totalBytes: 4194304, bytesPerSecond: 2097152, etaSeconds: 65 },
-    { source_id: 1, game_id: 1, store: 'epic', title: 'Quest', state: 'failed', error: 'Disk full' }],
+    { source_id: 1, game_id: 1, store: 'epic', title: 'Quest', state: 'failed', error: 'Disk full' }].filter(task => !dismissed || task.game_id !== 1),
+  dismissDownloadTask: async (game, source) => {
+    dismissed = game === 1 && source === 1
+    return dismissed
+  },
   getProviderSyncStatus: async () => ({ epic: {}, ea: {}, steam: {}, gog: {} }),
   getArtworkOptions: async id => ({ artwork: id === 1 ? [] : Array.from({ length: 8 },
     (_, index) => ({ id: index, url: 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==' })) }),
   setCoverOverride: async () => { covers++ },
   clearCoverOverride: async () => { restores++ },
-  installGame: async () => { mutations++; return { success: true } },
+  installGame: async (game, source) => {
+    mutations++
+    if (game === 1 && source === 1) return new Promise(resolve => { finishRetry = resolve })
+    return { success: true }
+  },
   uninstallGame: async () => { mutations++; return { success: true } },
 }, { get: (target, name) => target[name] ?? (async () => ({})) })
 
@@ -191,8 +238,62 @@ window.addEventListener('load', async () => {
     assert(quickVolume === 45, 'Change volume')
     await pick('[data-row=output]')
     await reach('.quick-panel button', 'Speakers')
+    await reach('[data-level=gain]')
+    await send('right')
+    assert(gain === 60 && quickVolume === 45, 'Adjust microphone independently')
     await send('back')
     assert(active().dataset.row === 'output', 'Back to audio output')
+    await pick('[data-row=display]')
+    await pick('[data-mode=b]')
+    assert(active().textContent === 'Revert', 'Default to reverting display changes')
+    await send('back')
+    assert(displayMode === 'a' && active().textContent === 'Back', 'Back reverts preview')
+    await pick('[data-mode=b]')
+    await pick('.keep-display')
+    assert(displayMode === 'b', 'Keep selected resolution')
+    await send('back')
+    await pick('[data-row=network]')
+    await pick('[data-device=ap]')
+    assert(active().textContent === 'Cancel', 'Wi-Fi confirmation defaults to Cancel')
+    await pick('.wireless-confirm')
+    await send('select')
+    assert(document.querySelector('.pad-entry output').textContent === '•', 'Password is masked')
+    await send('back')
+    assert(!wirelessCalls.length, 'Cancelled password not submitted')
+    await pick('.wireless-confirm')
+    for (let i = 0; i < 8; i++) await send('select')
+    await send('menu')
+    await pause(70)
+    assert(document.querySelector('[data-device=ap]').textContent.includes('Connected'), 'Connect with virtual keyboard')
+    await send('back')
+    await pick('[data-row=bluetooth]')
+    await pick('[data-scan]')
+    await pick('[data-device=pad]')
+    await pick('.wireless-confirm')
+    await pick('[data-device=pad]')
+    assert(active().textContent === 'Cancel', 'Controller disconnect defaults to cancel')
+    await send('back')
+    await send('back')
+    assert(wirelessCalls.map(c => c[1]).join() === 'connect,scan,pair', 'Only confirmed wireless actions')
+    await pick('[data-row=logout]')
+    assert(active().textContent === 'Cancel', 'Session exit defaults to cancel')
+    await send('select')
+    assert(active().dataset.row === 'logout', 'Cancel restores session control')
+    await pick('[data-row=suspend]')
+    assert(active().textContent === 'Cancel', 'Sleep defaults to Cancel')
+    powerEvent('suspend')
+    await pause(50)
+    powerEvent('resume')
+    await pause(50)
+    assert(!document.querySelector('.quick-panel'), 'Wake clears pending power confirmations')
+    vmware = true
+    await send('menu')
+    await pick('[data-row=suspend]')
+    assert(document.querySelector('.quick-panel').textContent.includes('disabled in VMware') &&
+      !document.querySelector('.confirm-power'), 'VMware sleep has no confirmation action')
+    await send('select')
+    assert(active().dataset.row === 'suspend', 'Return from VMware notice')
+    vmware = false
     await pick('[data-row=reboot]')
     assert(active().textContent === 'Cancel', 'Power confirmation default')
     await send('select')
@@ -217,6 +318,7 @@ window.addEventListener('load', async () => {
     assert(active().matches('.orbit-info'), 'Game details')
     await send('select')
     await pause(35)
+    assert(getComputedStyle(document.querySelector('.play-button')).fontSize === getComputedStyle(document.querySelector('.manage-game')).fontSize, 'Play text size')
     const favorite = document.querySelector('.favorite-game').getAttribute('aria-pressed')
     await pick('.favorite-game')
     assert(active().getAttribute('aria-pressed') !== favorite, 'Toggle favorite')
@@ -227,6 +329,11 @@ window.addEventListener('load', async () => {
     await send('right')
     assert(active().textContent.trim() === 'Library', 'Horizontal tabs')
     await send('select')
+    await reach('[data-origin="grid-1"]')
+    await reach('.library-all-section .hub-game-card:last-child')
+    await reach('.library-all-section .hub-game-card:first-child')
+    await send('up')
+    assert(active().matches('.filter-tab.active') && document.querySelector('.hub-page').scrollTop === 0, 'Library heading restored')
     await pick('[data-entry=search]')
     assert(active().textContent === 'q', 'Keyboard starting key')
     await pick('.pad-keys button', 'Symbols')
@@ -298,6 +405,20 @@ window.addEventListener('load', async () => {
       await pick('.settings-tab', tab)
       assert(active().getAttribute('aria-selected') === 'true', tab)
       if (tab === 'System') {
+        await pick('[aria-label="Automatic FinalForm updates"]')
+        assert(!automatic, 'Disable automatic updates')
+        await send('select')
+        assert(automatic, 'Enable automatic updates')
+        await pick('.setting-row button', 'Install & restart')
+        assert(active().textContent === 'Confirm restart', 'Require restart confirmation')
+        await pick('.sleep-row button', '30 min')
+        assert(sleepMinutes === 30, 'Select idle sleep interval')
+        await pick('.sleep-row button', 'Off')
+        assert(!sleepMinutes, 'Disable automatic sleep')
+        await pick('[aria-label="Start FinalForm at sign-in"]')
+        assert(loginStartup, 'Enable startup')
+        await send('select')
+        assert(!loginStartup, 'Disable startup')
         await pick('.replay-setup')
         await send('select')
         assert(document.querySelector('.setup-1'), 'Replay boot and setup')
@@ -420,14 +541,18 @@ window.addEventListener('load', async () => {
     await pick('.queue-entry .quiet-action', 'Remove')
     assert(!installQueue.items.length && !mutations, 'Remove from queue')
     const rows = [...document.querySelectorAll('.game-updates .patch-row strong')]
-    assert(rows.map(el => el.textContent).join('|') === 'Example 1|Example 2', 'Unified game update list')
-    assert(document.querySelector('.game-updates h2').textContent === 'Game updates (2)', 'Combined update count')
+    assert(rows.map(el => el.textContent).join('|') === 'Example 1|Example 2|Steamworks Common Redistributables', 'Unified game update list')
+    assert(document.querySelector('.game-updates h2').textContent === 'Updates (3)', 'Combined update count')
+    assert(document.querySelector('.steamworks-update').textContent.includes('Scheduled'), 'Steamworks schedule')
+    await pick('.steamworks-update + .patch-action')
+    assert(requested === '228980', 'Request Steamworks directly')
+    requested = ''
     await reach('[data-origin="patch-42"]')
     assert(active().textContent.includes('Paused'), 'Steam update status')
     await pick('.patch-action[data-store="epic"]')
     assert(sourceRequested === 3 && !requested, 'Queue only selected Epic update')
-    await pick('.patch-action[data-store="steam"]')
-    assert(requested === '42' && document.querySelector('.patch-action[data-store="steam"]').disabled, 'Queue only selected Steam update')
+    await pick('[data-origin="patch-42"] + .patch-action')
+    assert(requested === '42' && document.querySelector('[data-origin="patch-42"] + .patch-action').disabled, 'Queue only selected Steam update')
     await pick('[data-origin="store-patch-3"]')
     assert(document.querySelector('.platform-pill') && document.body.textContent.includes('Update available'), 'Provider update details')
     await send('back')
@@ -435,6 +560,14 @@ window.addEventListener('load', async () => {
     await reach('.download-action', 'Retry')
     await send('secondary')
     assert(active().textContent.trim() === 'Dismiss', 'Secondary cycle')
+    await pick('.download-action', 'Retry')
+    assert(finishRetry && mutations === 1, 'Retry only the failed source')
+    assert(document.querySelectorAll('.download-task.failed button:disabled').length === 2, 'Lock both actions during retry')
+    finishRetry({ success: false, error: 'Disk full' })
+    await pause(100)
+    await pick('.download-action', 'Dismiss')
+    assert(dismissed && mutations === 1 && !document.querySelector('.download-task.failed'), 'Dismiss without reinstalling')
+    assert(document.querySelector('.download-task .install-progress'), 'Preserve unrelated transfer')
     await send('back')
     assert(document.querySelector('.hub-nav-item.active').textContent.trim() === 'Store', 'Back history')
     await send('menu')

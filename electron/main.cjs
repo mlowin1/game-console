@@ -69,7 +69,7 @@ const {
   installJellyfinDesktop,
   installSpotify,
   openJellyfin,
-  openStreamingService,
+  raiseWindow,
 } = require('./services/media-service.cjs')
 const { createTailscaleService } = require('./services/tailscale-service.cjs')
 const { getDiscordStatus, installDiscord, launchDiscord } = require('./services/discord-service.cjs')
@@ -139,6 +139,7 @@ const {
   './services/game-install-service.cjs'
 )
 
+const mediaWindows = require('./services/media-windows.cjs').createMediaWindows(BrowserWindow)
 const shop = require('./services/shop.cjs').createShop(BrowserWindow)
 let mainWindow = null
 const { createExternalControls, createAutoMouse } = require('./services/external-controls.cjs')
@@ -156,6 +157,8 @@ const autoMouse = createAutoMouse({
 const isHandoff = result => result?.success && result.handedOff
 let discordBridge = null
 let controller = null
+let gameOverlay
+let powerPolicy
 let inputGeneration = 0
 
 function resetControllerInput() {
@@ -281,7 +284,8 @@ function createWindow() {
     controller?.resetInput()
     autoMouse.blur()
   })
-  mainWindow.on('focus', resetControllerInput)
+  mainWindow.on('focus', () => { powerPolicy?.reset(); resetControllerInput() })
+  mainWindow.on('blur', () => powerPolicy?.reset())
 
   mainWindow.once('ready-to-show', () => {
     if (!mainWindow || mainWindow.isDestroyed()) return
@@ -341,7 +345,9 @@ function createWindow() {
     )
 
   mainWindow.on('closed', () => {
+    gameOverlay?.stop()
     shop.close()
+    mediaWindows.closeAll()
     mainWindow = null
   })
 }
@@ -369,10 +375,11 @@ app.whenReady().then(async () => {
   })
 
   ipcMain.handle('media:open-streaming-service', (_event, id) =>
-    autoMouse.open(() => openStreamingService(id))
+    autoMouse.open(() => mediaWindows.open(id, mainWindow.getBounds()))
+      .then(async ({ loading, ...result }) => { await loading; return result })
   )
   ipcMain.handle('media:open-jellyfin', (_event, url) =>
-    autoMouse.open(() => openJellyfin(url))
+    autoMouse.open(async () => !url && await raiseWindow('jellyfin') ? { player: 'desktop' } : openJellyfin(url))
   )
   ipcMain.handle('media:jellyfin-player-status', () => getJellyfinPlayerStatus())
   ipcMain.handle('media:install-jellyfin-desktop', () => installJellyfinDesktop())
@@ -380,7 +387,7 @@ app.whenReady().then(async () => {
   ipcMain.handle('media:install-spotify', () => installSpotify())
   ipcMain.handle('social:discord-status', () => getDiscordStatus())
   ipcMain.handle('social:discord-install', () => installDiscord())
-  ipcMain.handle('social:discord-launch', () => autoMouse.open(() => launchDiscord()))
+  ipcMain.handle('social:discord-launch', () => autoMouse.open(async () => await raiseWindow('discord') ? { launched: true } : launchDiscord()))
   ipcMain.handle('vpn:tailscale-status', () => tailscaleService.getStatus())
   ipcMain.handle('vpn:tailscale-install', () => tailscaleService.install())
   ipcMain.handle('vpn:tailscale-connect', () => tailscaleService.connect())
@@ -401,9 +408,19 @@ app.whenReady().then(async () => {
 
     controller = startController({
       onAxis: (axis, value) => external.axis(axis, value),
-      onCommand(command, button) {
+      onCommand(command, button, chord) {
+        powerPolicy?.reset()
+        if (gameOverlay?.command(command, chord)) return
         if (activeGames.size) return
         const focused = mainWindow && !mainWindow.isDestroyed() && mainWindow.isFocused()
+        const media = mediaWindows.focused()
+        if (media && (button === 9 || (command === 'back' && !external.keyboardOpen()))) {
+          if (button === 9) media.hide()
+          else media.destroy()
+          resetControllerInput()
+          restoreLauncherWindow()
+          return
+        }
         if (shop.focused() && (button === 9 || (command === 'back' && !external.keyboardOpen()))) {
           shop.close()
           resetControllerInput()
@@ -486,14 +503,70 @@ app.whenReady().then(async () => {
       if (result.success && mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('library:changed')
       return result
     })
-    const quick = require('./services/quick-settings.cjs').createQuickSettings(
-      () => Boolean(activeGames.size || libraries.moving() || queue.busy() || inUse.get()))
-    ipcMain.handle('quick:read', () => quick.snapshot())
+    const powerBusy = () => {
+      if (activeGames.size || libraries.moving() || queue.busy() || installs.busy() || inUse.get()) return true
+      const steam = updates.snapshot()
+      return [...steam.updates, steam.steamworks].some(item => ['Updating', 'Requested'].includes(item?.state))
+    }
+    const { detectVMware, createPowerPolicy } = require('./services/power-policy.cjs')
+    const vmware = process.platform === 'linux' && await detectVMware()
+    if (vmware) console.info('VMware detected. FinalForm manual and automatic sleep disabled.')
+    const quick = require('./services/quick-settings.cjs').createQuickSettings({ busy: powerBusy, vmware })
+    gameOverlay = require('./services/game-overlay.cjs').createGameOverlay({
+      BrowserWindow, ipcMain, screen: require('electron').screen, globalShortcut: require('electron').globalShortcut,
+      quick, reset: resetControllerInput, deployment, launcher: () => mainWindow,
+    })
+    const session = deployment && ['gamescope', 'weston'].includes(process.env.FINALFORM_SESSION)
+      ? process.env.FINALFORM_SESSION : null
+    const softwareUpdate = require('./services/software-update.cjs').softwareUpdates({
+      home: app.getPath('home'), dir: path.resolve(__dirname, '..'), session, busy: powerBusy,
+    })
+    ipcMain.handle('system:software-update', (event, action, value) => {
+      if (event.senderFrame !== mainWindow?.webContents.mainFrame ||
+          (action !== 'read' && !focused())) throw Error('Launcher focus required')
+      if (!deployment || process.platform !== 'linux') return null
+      return softwareUpdate(action, value)
+    })
+    ipcMain.handle('system:startup', (event, enabled) => {
+      if (event.senderFrame !== mainWindow?.webContents.mainFrame ||
+          (enabled !== undefined && !mainWindow.isFocused())) throw Error('Launcher focus required')
+      if (!deployment || process.platform !== 'linux') return null
+      return require('./services/startup.cjs').startup(app.getPath('home'), app.getPath('appData'), enabled)
+    })
+    const display = require('./services/display.cjs').createDisplay()
+    ipcMain.handle('system:display', (event, action, id) => {
+      if (event.senderFrame !== mainWindow?.webContents.mainFrame ||
+          (action !== 'revert' && !mainWindow.isFocused())) throw Error('Launcher focus required')
+      if (action === 'preview' && activeGames.size) throw Error('Finish games before changing displays.')
+      return display.request(action, id)
+    })
+    ipcMain.handle('system:audio', (event, action, value) => {
+      if (event.senderFrame !== mainWindow?.webContents.mainFrame || !mainWindow.isFocused()) {
+        throw Error('Launcher focus required')
+      }
+      return quick.audio(action, value)
+    })
+    ipcMain.handle('system:wireless', (event, request) => {
+      if (event.senderFrame !== mainWindow?.webContents.mainFrame || !mainWindow.isFocused()) {
+        throw Error('Focus FinalForm to manage wireless devices.')
+      }
+      return require('./services/wireless.cjs').wireless(request)
+    })
+    ipcMain.handle('quick:read', async () => ({
+      ...await quick.snapshot(), session, vmware, power: await quick.capabilities(), powerBusy: powerBusy(),
+    }))
     ipcMain.handle('quick:apply', (event, action, value) => {
       if (event.senderFrame !== mainWindow?.webContents.mainFrame || !mainWindow.isFocused()) {
         throw new Error('Focus FinalForm to change settings.')
       }
-      return quick.apply(action, value)
+      if (action === 'power' && value === 'logout' && session) {
+        if (powerBusy()) throw Error('Finish games and transfers first.')
+        app.quit()
+        return
+      }
+      return quick.apply(action, value, () => mainWindow?.isFocused()).then(async status => ({
+        ...status, session, vmware, power: await quick.capabilities(), powerBusy: powerBusy(),
+      }))
     })
     ipcMain.handle('store:browse', (event, store) => {
       if (event.sender !== mainWindow?.webContents) throw new Error('Launcher required')
@@ -609,9 +682,13 @@ app.whenReady().then(async () => {
       if (libraries.moving()) return { success: false, error: 'Game move in progress' }
       if (queue.updatingGame(gameId)) return { success: false, error: 'Game update in progress' }
       return launchGame(gameId, {
-        onStarted: () => {
+        onStarted: title => {
           activeGames.add(gameId)
+          gameOverlay.start(gameId, title)
           resetControllerInput()
+          // Weston kiosk stacks clients itself. Withdrawing the launcher while
+          // Wine replaces its splash window can leave the output without focus.
+          if (session === 'weston') return
           console.log('Game started — hiding launcher')
 
           if (
@@ -622,20 +699,22 @@ app.whenReady().then(async () => {
           }
         },
 
-        onExited: () => {
+        onExited: (method) => {
+          gameOverlay.end(gameId)
           activeGames.delete(gameId)
           if (activeGames.size) return
           resetControllerInput()
           console.log('Game exited — restoring launcher')
-          restoreLauncherWindow()
+          restoreLauncherWindow(method === 'steam' && session === 'weston')
         },
 
-        onFailed: () => {
+        onFailed: (method) => {
+          gameOverlay.end(gameId)
           activeGames.delete(gameId)
           if (activeGames.size) return
           resetControllerInput()
           console.log('Game launch failed — restoring launcher')
-          restoreLauncherWindow()
+          restoreLauncherWindow(method === 'steam' && session === 'weston')
         },
       })
     })
@@ -703,6 +782,58 @@ app.whenReady().then(async () => {
       blocked: () => libraries.moving() || queue.busy() || activeGames.size > 0 || !mainWindow?.isFocused() ||
         updates.snapshot().updates.some(item => ['Updating', 'Requested'].includes(item.state)),
     })
+    const { powerMonitor, powerSaveBlocker } = require('electron')
+    const focused = () => Boolean(mainWindow && !mainWindow.isDestroyed() && mainWindow.isFocused())
+    const notifyPower = event => {
+      if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('power:event', event)
+    }
+    powerPolicy = createPowerPolicy({
+      vmware,
+      db: libraryDb, busy: powerBusy, focused, blocker: powerSaveBlocker,
+      suspend: valid => quick.apply('power', 'suspend', valid),
+    })
+    ipcMain.handle('power:config', async (event, minutes) => {
+      if (event.senderFrame !== mainWindow?.webContents.mainFrame ||
+          (minutes !== undefined && !focused())) throw Error('Launcher focus required')
+      if (minutes && !(await quick.capabilities()).suspend) throw Error('Sleep unavailable')
+      return powerPolicy.configure(minutes)
+    })
+    ipcMain.handle('power:poll', event => {
+      if (event.senderFrame !== mainWindow?.webContents.mainFrame) return 0
+      return powerPolicy.poll()
+    })
+    ipcMain.on('power:activity', event => {
+      if (event.senderFrame === mainWindow?.webContents.mainFrame) powerPolicy.reset()
+    })
+    let restoreOnWake = false
+    const sleeping = () => {
+      restoreOnWake = focused() && !activeGames.size
+      gameOverlay.close()
+      powerPolicy.pause()
+      resetControllerInput()
+      notifyPower('suspend')
+    }
+    const waking = () => {
+      powerPolicy.resume()
+      lastControllerInput = Date.now()
+      resetControllerInput()
+      controller?.reconnect()
+      if (restoreOnWake && !activeGames.size) restoreLauncherWindow()
+      restoreOnWake = false
+      notifyPower('resume')
+      if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('library:changed')
+    }
+    powerMonitor.on('suspend', sleeping)
+    powerMonitor.on('resume', waking)
+    const protection = setInterval(() => {
+      try { powerPolicy.protect() } catch { console.warn('Power protection unavailable') }
+    }, 10000)
+    app.once('before-quit', () => {
+      clearInterval(protection)
+      powerMonitor.off('suspend', sleeping)
+      powerMonitor.off('resume', waking)
+      powerPolicy.release()
+    })
     ipcMain.handle('installs:queue', () => installs.snapshot())
     ipcMain.handle('installs:change', (_event, action, id) => installs.change(action, id))
     const installTimer = setInterval(() => {
@@ -730,7 +861,14 @@ app.whenReady().then(async () => {
       return enabled
     })
     ipcMain.handle('steam:open-downloads', () =>
-      autoMouse.open(() => require('./installers/steam.cjs').openSteamDownloads()))
+      autoMouse.open(async () => {
+        const result = await require('./installers/steam.cjs').openSteamDownloads()
+        if (result.success) {
+          await new Promise(resolve => setTimeout(resolve, 800))
+          await raiseWindow('steam')
+        }
+        return result
+      }))
 
     ipcMain.handle('games:download-tasks', async () =>
       installRates(await getDownloadTasks())
@@ -853,7 +991,7 @@ app.whenReady().then(async () => {
         return { success: false, error: error.message }
       }
     })
-    ipcMain.handle('ea:open-app', () => autoMouse.open(() => eaApp.openEaApp()))
+    ipcMain.handle('ea:open-app', () => autoMouse.open(async () => await raiseWindow('ea') ? { success: true } : eaApp.openEaApp()))
     ipcMain.handle('ea:set-play-member', (_event, enabled) =>
       eaService.setEaPlayEnabled(enabled === true)
     )
@@ -956,11 +1094,14 @@ app.whenReady().then(async () => {
   createWindow()
   void syncStartupLibraryInBackground()
 
-function restoreLauncherWindow() {
+function restoreLauncherWindow(remap = false) {
   if (!mainWindow || mainWindow.isDestroyed()) {
     return
   }
 
+  // Weston kiosk presents the last mapped client. A focus request alone
+  // can leave the Steam library above an already visible Electron window.
+  if (remap && mainWindow.isVisible()) mainWindow.hide()
   if (mainWindow.isMinimized()) mainWindow.restore()
   mainWindow.show()
   mainWindow.moveTop()
@@ -984,6 +1125,7 @@ app.on('before-quit', () => {
   inputGeneration++
   external.stop()
   autoMouse.cancel()
+  gameOverlay?.stop()
   controller?.stop()
   discordBridge?.stop()
   closeAllKiosks()

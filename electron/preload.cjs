@@ -8,6 +8,20 @@ contextBridge.exposeInMainWorld('launcher', {
   setDefaultLibrary: id => ipcRenderer.invoke('games:default-library', id),
   verifySteamFiles: sourceId => ipcRenderer.invoke('steam:verify-files', sourceId),
   moveGame: (sourceId, id) => ipcRenderer.invoke('games:move', sourceId, id),
+  previewGameOverlay: () => ipcRenderer.invoke('overlay:preview'),
+  softwareUpdate: (action, value) => ipcRenderer.invoke('system:software-update', action, value),
+  startup: enabled => ipcRenderer.invoke('system:startup', enabled),
+  audio: (action, value) => ipcRenderer.invoke('system:audio', action, value),
+  display: (action, id) => ipcRenderer.invoke('system:display', action, id),
+  wireless: request => ipcRenderer.invoke('system:wireless', request),
+  powerConfig: minutes => ipcRenderer.invoke('power:config', minutes),
+  powerPoll: () => ipcRenderer.invoke('power:poll'),
+  powerActivity: () => ipcRenderer.send('power:activity'),
+  onPower: callback => {
+    const listener = (_, event) => callback(event)
+    ipcRenderer.on('power:event', listener)
+    return () => ipcRenderer.removeListener('power:event', listener)
+  },
   quickStatus: () => ipcRenderer.invoke('quick:read'),
   changeQuick: (action, value) => ipcRenderer.invoke('quick:apply', action, value),
   browseStore: store => ipcRenderer.invoke('store:browse', store),

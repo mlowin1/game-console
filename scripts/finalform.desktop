@@ -1,0 +1,5 @@
+[Desktop Entry]
+Name=FinalForm
+Comment=Launch a dedicated FinalForm console session
+Exec=/bin/bash -c "exec /bin/bash ~/.local/share/finalform-test/current/scripts/session.sh"
+Type=Application

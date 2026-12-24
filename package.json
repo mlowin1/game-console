@@ -13,6 +13,7 @@
     "preview": "vite preview",
     "test:controller-ui": "npm run build && node scripts/test-controller-ui.mjs",
     "test": "node --test tests/*.test.cjs",
+    "console:stage": "node scripts/console.mjs stage",
     "deploy:console": "node scripts/console.mjs deploy",
     "console:check": "node scripts/console.mjs check",
     "console:status": "node scripts/console.mjs status",

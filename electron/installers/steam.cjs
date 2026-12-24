@@ -7,7 +7,7 @@ function runSteam(...args) {
     const child = spawn(
       'steam',
       [
-        '-silent',
+        ...(args[0] === 'steam://open/downloads' ? [] : ['-silent']),
         ...args,
       ],
       {

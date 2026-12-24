@@ -1,10 +1,12 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { AudioLines, ChevronRight, Gamepad2, Gauge, Moon, Power, RotateCw, Settings, Volume2, VolumeX, Wifi, X } from 'lucide-react'
+import { AudioPanel, DisplayPanel } from './AudioDisplay'
+import Wireless from './Wireless'
+import { AudioLines, Bluetooth, ChevronRight, Gamepad2, Gauge, LogOut, Monitor, Moon, Power, RotateCw, Settings, Volume2, VolumeX, Wifi, X } from 'lucide-react'
 import { ConsoleClock } from './ConsoleChrome'
 import { Portrait } from './Players'
 import { focusControl } from './navigation'
 
-const powers = [
+const standardPowers = [
   { id: 'suspend', name: 'Sleep', icon: Moon },
   { id: 'reboot', name: 'Restart', icon: RotateCw },
   { id: 'poweroff', name: 'Shut down', icon: Power },
@@ -22,7 +24,17 @@ export function QuickPanel({ name, avatar, controller, close, switchPlayer, sett
   const previous = useRef('')
   const sequence = useRef(0)
   const panel = useRef<HTMLDivElement>(null)
+  const powers = status?.session
+    ? [...standardPowers, { id: 'logout', name: 'Exit session', icon: LogOut }]
+    : standardPowers
   const power = powers.find(p => p.id === page)
+  const sleepProtected = power?.id === 'suspend' && status?.vmware
+  const unavailable = power && (sleepProtected
+    ? 'Sleep is disabled in VMware to prevent the virtual machine from freezing.'
+    : !status && power.id === 'suspend' ? 'Checking sleep availability…'
+    : status?.powerBusy
+    ? 'Finish games and transfers or pause the install queue first.'
+    : status?.power?.[power.id] === false ? 'Linux cannot perform this action without extra permissions.' : '')
   useEffect(() => {
     if (busy) return
     const refresh = async () => {
@@ -52,6 +64,9 @@ export function QuickPanel({ name, avatar, controller, close, switchPlayer, sett
       if (action !== 'volume' && action !== 'mute') setPage('')
     } catch (e) {
       setError(String(e).includes('Finish games') ? 'Finish games and transfers first.'
+        : value === 'logout' ? 'Couldn’t end the console session.'
+        : value === 'reboot' ? 'Linux could not restart the console. Check restart permissions and open apps.'
+        : action === 'power' ? 'Linux declined the request. Check permissions and open apps.'
         : 'Couldn’t change this setting. Check system permissions.')
     } finally { setBusy(false) }
   }
@@ -59,7 +74,12 @@ export function QuickPanel({ name, avatar, controller, close, switchPlayer, sett
   const audio = status?.outputs.find(item => item.active)
   const networks = status?.network.map(n => n === 'wifi' ? 'Wi-Fi' : n === 'ethernet' ? 'Ethernet' : n)
   const go = (next: string) => { setError(''); setPage(next) }
-  return <div className="quick-shade" role="dialog" aria-modal="true" aria-label="Quick settings"
+  if (page === 'output') return <AudioPanel back={() => { go(''); void window.launcher.quickStatus().then(setStatus).catch(() => {}) }} />
+  if (page === 'display') return <DisplayPanel back={() => go('')} />
+  if (page === 'network' || page === 'bluetooth') return <Wireless
+    kind={page === 'network' ? 'wifi' : 'bluetooth'} back={() => go('')}
+    network={networks?.length ? 'Connected via ' + networks.join(', ') : 'No active network detected.'} />
+  return <div className="quick-shade"  role="dialog" aria-modal="true" aria-label="Quick settings"
     onClick={e => { if (e.target === e.currentTarget) close() }}>
     <div className="quick-panel" ref={panel}>
       {!page ? <>
@@ -78,24 +98,25 @@ export function QuickPanel({ name, avatar, controller, close, switchPlayer, sett
             if (volume != null) void change('volume', Math.max(0, Math.min(100, volume + step)))
           }}>{step > 0 ? '+' : '−'}</button>)}
         </div>
-        <button data-row="output" data-pad-up=".volume-row" data-pad-down="[data-row=network]" onClick={() => go('output')}><AudioLines />Audio output<span>{audio?.label ?? 'Default'}</span><ChevronRight /></button>
-        <button data-row="network" onClick={() => go('network')}><Wifi />Network<span>{networks?.join(', ') || 'Unavailable'}</span><ChevronRight /></button>
+        <button data-row="output" data-pad-up=".volume-row" data-pad-down="[data-row=display]" onClick={() => go('output')}><AudioLines />Audio<span>{audio?.label ?? 'Default'}</span><ChevronRight /></button>
+        <button data-row="display" onClick={() => go('display')}><Monitor />Display<span>Resolution · Hz</span><ChevronRight /></button>
+        <button data-row="network" onClick={() => go('network')}><Wifi />Wi-Fi<span>{networks?.join(', ') || 'Unavailable'}</span><ChevronRight /></button>
+        <button data-row="bluetooth" onClick={() => go('bluetooth')}><Bluetooth />Bluetooth<span>Manage devices</span><ChevronRight /></button>
         <button onClick={() => settings('controller')}><Gamepad2 />Controller<span>{status?.battery != null ? status.battery + '%' : controller}</span><ChevronRight /></button>
         <button data-row="mode" onClick={() => go('mode')}><Gauge />Performance<span>{modeNames[status?.mode ?? ''] ?? 'Unavailable'}</span><ChevronRight /></button>
         <button className="all-settings" data-pad-down="[data-row=reboot]" onClick={() => settings('account')}><Settings />All settings<ChevronRight /></button>
         <div className="power-row">{powers.map(({ id, icon: Icon, name }) =>
-          <button key={id} data-row={id} data-pad-up=".all-settings" data-pad-down="[data-quick-back]" onClick={() => go(id)}><Icon />{name}</button>)}</div>
+          <button key={id} data-row={id} data-pad-up=".all-settings" data-pad-down="[data-quick-back]" onClick={() => go(id)}><Icon />{id === 'suspend' && status?.vmware ? 'Sleep (off)' : name}</button>)}</div>
         <footer>← → Volume · ✕ Mute on volume row <button data-quick-back onClick={close}><X /> Close</button></footer>
       </> : <>
-        <h2>{power ? power.name + '?' : page === 'mode' ? 'Performance' : page === 'network' ? 'Network' : 'Audio output'}</h2>
+        <h2>{sleepProtected ? 'Sleep unavailable' : power ? power.name + '?' : 'Performance'}</h2>
         <button data-quick-back onClick={() => go('')}>{power ? 'Cancel' : 'Back'}</button>
         {power && <>
-          <p>This affects the whole console. Save your progress first.</p>
-          <button className="confirm-power" aria-disabled={busy} onClick={() => change('power', power.id)}>{power.name}</button>
+          {unavailable ? <p role="status">{unavailable}</p> : power.id === 'logout'
+            ? <p>Close FinalForm and return to Linux sign-in. Save your progress first.</p>
+            : <p>{power.id === 'suspend' ? 'Pause the console. Use the power button or a supported wake device to resume.' : 'This affects the whole console. Save your progress first.'}</p>}
+          {!sleepProtected && <button className="confirm-power" disabled={!!unavailable} aria-disabled={busy} onClick={() => change('power', power.id)}>{busy ? 'Requesting…' : power.name}</button>}
         </>}
-        {page === 'network' && <p>{networks?.length ? 'Connected via ' + networks.join(', ') : 'No active network detected.'}</p>}
-        {page === 'output' && (status?.outputs.length ? status.outputs.map(item =>
-          <button key={item.id} aria-pressed={item.active} onClick={() => change('output', item.id)}>{item.label}</button>) : <p>No audio outputs detected.</p>)}
         {page === 'mode' && (status?.modes.length ? status.modes.map(mode =>
           <button key={mode} aria-pressed={mode === status.mode} onClick={() => change('mode', mode)}>{modeNames[mode]}</button>) : <p>No performance profiles detected.</p>)}
       </>}
