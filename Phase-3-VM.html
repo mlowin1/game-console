@@ -1,0 +1,149 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>FinalForm · Phase 3 VM test sheet</title>
+<style>
+*{box-sizing:border-box}body{font:16px/1.55 system-ui;background:#f2f5f7;color:#14283a;margin:0}main{max-width:900px;margin:auto;padding:28px 18px 80px}header{background:#10283d;color:white;padding:24px;border-radius:16px}h1{margin:5px 0 10px;line-height:1.2}h2{font-size:20px;margin:0 0 10px}h3{font-size:17px}small{color:#92dbcd;letter-spacing:.1em}section,details{background:white;padding:20px;margin:16px 0;border:1px solid #dce5eb;border-radius:13px}summary{cursor:pointer;font-weight:bold}a{color:#115693}pre{background:#132a40;color:#effafa;overflow:auto;padding:14px;border-radius:8px;white-space:pre-wrap;overflow-wrap:anywhere}input,button,select,textarea{font:inherit;padding:8px;border:1px solid #beccd6;border-radius:7px;max-width:100%}button{background:#086258;color:white;cursor:pointer}textarea,input{width:100%}textarea{resize:vertical;font-size:14px}article{display:grid;grid-template-columns:1fr 122px;gap:10px;border-top:1px solid #e1e8ed;padding:13px 0;align-items:start}article input{grid-column:1/-1;font-size:14px}select{width:100%;background:white}select.pass{background:#d5f6e6}select.fail{background:#ffdfdc}select.blocked{background:#fff1bf}nav{position:sticky;top:0;background:#f2f5f7;padding:10px 0;display:flex;gap:10px;flex-wrap:wrap;align-items:center;justify-content:space-between}progress{width:100%;accent-color:#086258}p{margin:10px 0}footer{font-size:14px} @media(max-width:540px){article{grid-template-columns:1fr}}@media print{nav{position:static}button{display:none}article{break-inside:avoid}body{background:white}}
+</style>
+<main>
+<header><small>FINALFORM / RELEASE CHECK</small><h1>Phase 3 · Linux VM</h1>feature/console-reliability · 53b7945 · Ubuntu desktop &amp; dedicated session</header>
+<details open><summary>1. Prepare the test run</summary>
+<p>Begin on the recovered Ubuntu VM with the DualSense connected. Keep a keyboard handy. Use the controller unless the step specifies otherwise. Record the build shown in Settings → System. Test at 1280 × 720 and 1920 × 1080 where available.</p>
+<p>To verify the release from the Mac, open the repository and substitute your SSH alias or Linux user and host below. No redeployment is needed for a normal test run.</p>
+<pre>export FINALFORM_HOST=user@vm-host
+npm run console:check
+npm run console:status</pre>
+<p>Use the <a href="https://github.com/mlowin1/game-console/blob/feature/console-reliability/DEPLOYMENT.md">deployment guide</a> for session setup, updates and recovery. Run dedicated session tests locally. Return to Ubuntu before publishing a build.</p>
+</details>
+<details open><summary>2. Protect the VM and collect evidence</summary>
+<p><strong>Keep VMware awake.</strong> Check only the disabled Sleep screen. If a live Sleep confirmation appears, cancel it and mark Fail. Do not test suspend from Ubuntu or VMware. Cancel all power confirmations.</p>
+<p>Finish games and transfers before signing out or restarting FinalForm. Save work first. Keep the wired VM network and Tailscale connected. Use spare wireless devices. Note original audio, display and startup preferences and restore them afterward.</p>
+<p>Mark missing hardware, unavailable games or builds as Blocked. Use N/A for cases outside the test configuration. Export separate reports for each resolution before changing earlier answers. Redact private data from logs.</p>
+<pre>npm run console:logs
+npm run console:diagnostics</pre>
+<p>Press Ctrl+C to leave the log view. Note any 90-second stop delay or stop-sigterm timeout, especially with a controller attached.</p></details>
+<section><h2>3. Record your test run</h2>
+<label>Build ID, date, desktop or session backend, resolution, controller connection and test games<textarea id="meta" rows="3" placeholder="Leave out passwords, tokens and private keys."></textarea></label>
+<p>Use Pass, Fail, Blocked or N/A. For failures include steps, expected and actual behavior, timestamp and a redacted log excerpt. Blocked cases still need testing. This page saves locally when allowed. Export before closing.</p></section>
+<nav><strong id="count"></strong><button id="save">Export results (.md)</button><progress aria-label="Checks reviewed" id="progress"></progress></nav>
+<div id="cases"></div>
+<footer id="notice"></footer>
+</main>
+<script>
+const groups=[
+ [
+  "Baseline · Recovered Ubuntu VM",
+  "Start the D: recovery VM with the original VM closed. Sign in to Ubuntu. Confirm the desktop responds and FinalForm opens only once when startup is enabled.",
+  "Check Settings → System. Record the running build, then verify Tailscale is connected and the Mac can reach the launcher using console:status.",
+  "Open Settings → Storage. Confirm the system disk and FinalFormGames appear separately with plausible usage. Verify the games drive is mounted at /mnt/FinalFormGames.",
+  "Choose your existing player. Check favorites, recent history, store connections and installed games against the previous build.",
+  "Navigate Home, Library, Downloads and Settings using the DualSense. Confirm labels, focus rings and the last row remain visible at each tested resolution."
+ ],
+ [
+  "3.1 · Automatic startup",
+  "Enable Start FinalForm at sign-in under Settings → System. Leave the page and return. The switch stays on.",
+  "Save work, sign out of Ubuntu and sign back in. One launcher opens automatically and reaches player selection without repeating setup.",
+  "Disable startup, sign out and back in. Confirm Ubuntu remains on the desktop. Start FinalForm from the Mac with npm run console:restart.",
+  "Restore the original startup preference. Unplug and reconnect the USB controller while idle. One press produces one action."
+ ],
+ [
+  "3.2 · Dedicated console session",
+  "In Ubuntu Terminal run cd ~/.local/share/finalform-test/current and then bash scripts/session.sh --check. Record Gamescope or Weston. Weston is expected on software-only VMs.",
+  "With games and transfers finished, use the registered FinalForm login entry or the nested preview in the deployment guide. Record which route you used. Confirm there is only one launcher.",
+  "Select a player, open Quick Settings and navigate the library. Check full-screen layout, readable scaling and visible focus without using the mouse.",
+  "Start Moonlighter and wait past the splash screen. Confirm the game keeps focus. Exit normally. FinalForm should return without a Steam window covering it.",
+  "Launch Absolute Drift after Moonlighter. Quit normally. Confirm FinalForm stays open and controller input resumes. Try Knytt Classic next.",
+  "Open Options → Exit session. Cancel first. Reopen and confirm when idle. Verify the login picker or Ubuntu desktop returns. Return to the regular Ubuntu launcher before proceeding."
+ ],
+ [
+  "3.3 · Wi-Fi and Bluetooth",
+  "Open Wi-Fi from Quick Settings and Settings → System. Refresh. An Ethernet-only VM should report unavailable Wi-Fi clearly and let you go Back.",
+  "With an available Wi-Fi adapter, scan for networks. Compare signal, security and saved status with Ubuntu. Confirm the wired connection stays active.",
+  "On a test network, open password entry. Check masking, editing and cancellation without recording the password. No connection should change on Cancel.",
+  "With local access and a spare network, join a known access point. Verify Connected after Refresh. Cancel Forget and check the saved entry remains.",
+  "Open Bluetooth and refresh. Confirm a missing radio is handled gracefully or scan for a recognizable spare accessory.",
+  "Pair a spare device and check Connected. Cancel Disconnect and Forget separately. Confirm Cancel has initial focus and the primary controller still works.",
+  "Disconnect only the test accessory, reconnect it, then remove it if added for this run. Restore radio settings and check Tailscale again."
+ ],
+ [
+  "3.4 · Audio and display",
+  "Open Audio through Quick Settings and Settings → System. Compare the selected speaker and microphone with Ubuntu. Check controller audio devices are listed in the correct groups.",
+  "At a comfortable level, adjust output with Left and Right. Toggle mute twice with Cross. Confirm Quick Settings reflects the result.",
+  "Use Test speakers at low volume. Verify left and right channels separately. Check that the test control is disabled when muted.",
+  "Select a second output when available. Confirm the active marker and sound move to it. Restore the original output.",
+  "Adjust microphone gain and toggle microphone mute. Compare with Ubuntu and restore both settings. Confirm speaker volume is unchanged.",
+  "Open Display and refresh. Compare screen name, resolution and refresh rate with Ubuntu. A compositor-managed display should show its read-only state.",
+  "On an editable display, preview a supported alternate mode. Leave the countdown alone. The previous mode should return after 15 seconds without input.",
+  "Try another preview and choose Revert. Then try Keep and check the selected mode for this session. Restore the original mode and confirm focus remains visible."
+ ],
+ [
+  "3.5 · Power and VMware protection",
+  "On VMware, verify the Quick Settings label reads Sleep (off). If it does not, mark Fail and skip opening Sleep.",
+  "Open Sleep (off). Confirm the VMware explanation appears with no actionable Sleep confirmation. Cancel and check focus returns to the same control.",
+  "Open Settings → System. Verify Automatic sleep shows Off in VMware with no timer choices, even if a timer was saved before recovery.",
+  "Leave FinalForm focused and untouched for over 15 minutes. Confirm no sleep countdown or black screen, then check the controller and SSH connection.",
+  "Open Restart and Shut down separately. Confirm Cancel receives focus first and back out of both. The VM must remain running.",
+  "During a small game transfer, inspect the power controls without confirming. Verify the busy message prevents a restart or shutdown. Let the transfer finish."
+ ],
+ [
+  "3.6 · Automatic FinalForm updates",
+  "Record the current build in Settings → System. Toggle Automatic FinalForm updates off. Reopen the page and confirm Manual updates is shown.",
+  "Optional publisher test on Ubuntu desktop. With FINALFORM_HOST set on the Mac, run npm run console:stage once from the tested checkout. Verify the current launcher stays open and the update appears in System within two refreshes.",
+  "With automatic updates off and no games or transfers active, restart the launcher using npm run console:restart. Confirm the original build remains and the staged update is still offered.",
+  "Choose Install & restart once. Move focus away without confirming. Verify no restart occurs and a new attempt requires confirmation again.",
+  "If a transfer is active and an update is staged, confirm installation is unavailable. Wait for the transfer to finish and check again.",
+  "While idle, confirm Install & restart. Verify the launcher returns, the build ID changes, the pending message clears and player preferences remain. Record restart time and any timeout.",
+  "Enable automatic updates. Stage another build on the desktop. Confirm the active session continues until the next launch. Restart the idle launcher and verify the new build is healthy with console:status.",
+  "After updating, verify Sleep (off), the games drive, controller and Tailscale still work. Restore the original automatic update setting."
+ ],
+ [
+  "3.7 · In-game system overlay",
+  "Choose Settings → System → Preview overlay. Verify the preview identifies itself, Close preview has focus and the clock and audio status appear. Close it and verify settings regain focus.",
+  "Launch a game from FinalForm. Pause in the game first. Options alone should retain its normal game behavior. Hold Create and press Options to open one overlay.",
+  "Verify the correct game title, elapsed playtime, clock, network and available battery status. Check long output labels do not push controls off screen.",
+  "Move with the D-pad and adjust volume using Left and Right. Cross toggles mute. Restore volume and mute, then check microphone and output selection if available.",
+  "Press Circle to close. Resume play and verify input returns to the game. Note any game input that also occurs while navigating the overlay.",
+  "Open with Ctrl + Shift + F10. Navigate with arrows and Enter, then press Escape. Repeat with Return to game. Verify the launcher stays hidden.",
+  "Open and close the overlay several times using the chord. Verify no duplicate panels, stuck movement or repeated commands.",
+  "Exit the game normally. Confirm the overlay disappears and FinalForm regains focus. The shortcut should no longer open a panel outside a game.",
+  "Repeat on a second store and in the dedicated session if available. Record the title, session and window mode for each. If exclusive fullscreen fails, record that failure before trying borderless."
+ ],
+ [
+  "Regression · Library, stores and cleanup",
+  "Launch Knytt Classic through GOG, exit, then launch another game. Confirm no stale running state, duplicate session or unexpected launcher exit.",
+  "Launch Galaxy of Heroes through EA when available. Return to FinalForm, reopen EA and confirm the existing client comes forward.",
+  "Open Steam, Epic and GOG separately. Return with Options. Reopen each and verify focus and controller scrolling.",
+  "Reopen Discord, Jellyfin and another available media app twice. Check controller mouse mode, return navigation and focus after each.",
+  "Check Downloads against Steam. If Steamworks has an update, verify it opens the correct Steam flow and clears after completion. Confirm game patches remain separate from FinalForm updates.",
+  "Check that no test jobs remain queued, restore all changed settings and return to Ubuntu. Verify the final build, storage, controller and connection. Export the report before closing."
+ ]
+]
+const key='ff-vm-phase3-53b7945-v1', rows=[], el=id=>document.getElementById(id)
+let data={}
+try{data=JSON.parse(localStorage.getItem(key)||'{}')}catch{}
+el('meta').value=data.meta||''
+for(const [name,...tasks] of groups){
+ const section=document.createElement('section'), title=document.createElement('h2')
+ title.textContent=name;section.append(title);el('cases').append(section)
+ for(const task of tasks){
+ const id=rows.length+1, article=document.createElement('article')
+ const label=document.createElement('label'), select=document.createElement('select'), input=document.createElement('input')
+ label.textContent=id+'. '+task;label.htmlFor=select.id='test'+id
+ for(const choice of ['Untested','Pass','Fail','Blocked','N/A'])select.add(new Option(choice))
+ select.value=data[id]?.[0]||'Untested';input.value=data[id]?.[1]||'';input.placeholder='Notes or issue reference';input.setAttribute('aria-label','Notes for '+id)
+ article.append(label,select,input);section.append(article);rows.push({id,name,task,select,input})
+ }}
+function update(){
+ const counts={Untested:0,Pass:0,Fail:0,Blocked:0,'N/A':0}
+ data.meta=el('meta').value
+ for(const {id,select,input} of rows){counts[select.value]++;select.className=select.value.toLowerCase();data[id]=[select.value,input.value]}
+ el('count').textContent=rows.length+' checks · '+Object.entries(counts).map(([k,v])=>k+' '+v).join(' · ')
+ el('progress').max=rows.length;el('progress').value=rows.length-counts.Untested
+ try{localStorage.setItem(key,JSON.stringify(data));el('notice').textContent='Saved in this browser. Export for a portable copy.'}catch{el('notice').textContent='Local storage unavailable. Export before closing.'}
+}
+document.addEventListener('input',update);document.addEventListener('change',update);update()
+el('save').onclick=()=>{
+ let report=['# FinalForm Phase 3 · 53b7945',new Date().toISOString(),data.meta,el('count').textContent],last=''
+ for(const {name,id,task,select,input} of rows){if(last!==name){report.push('## '+name);last=name} report.push(id+'. **'+select.value+'** '+task+' '+input.value)}
+ const link=document.createElement('a');link.href=URL.createObjectURL(new Blob([report.join('\n\n')],{type:'text/markdown'}));link.download='FinalForm-Phase-3-results.md';link.click();setTimeout(()=>URL.revokeObjectURL(link.href),1000)
+}
+</script></html>
