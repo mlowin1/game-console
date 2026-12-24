@@ -1,7 +1,7 @@
 const { spawn } = require('child_process')
 const fs = require('fs')
 
-function launchNative(target, lifecycle = {}) {
+function launchNative(target, lifecycle = {}, args = [], prefix) {
   if (!target) {
     throw new Error('Native launch target is missing')
   }
@@ -10,7 +10,7 @@ function launchNative(target, lifecycle = {}) {
     throw new Error(`Launch target does not exist: ${target}`)
   }
 
-  const child = spawn(target, [], {
+  const child = spawn(...require('../services/performance.cjs').wrapLaunch(target, args, prefix), {
     detached: true,
     stdio: 'ignore',
   })

@@ -3183,58 +3183,6 @@ button {
   margin-top: 26px;
 }
 
-.game-compat-badge {
-  position: absolute;
-  top: 7px;
-  right: 7px;
-  display: grid;
-  width: 25px;
-  height: 25px;
-  place-items: center;
-  border: 1px solid rgba(241, 182, 107, .55);
-  border-radius: 6px;
-  background: rgba(44, 28, 10, .9);
-  color: #f1b66b;
-}
-
-.compat-notice {
-  display: flex;
-  align-items: flex-start;
-  gap: 13px;
-  margin-top: 18px;
-  padding: 14px 16px;
-  border: 1px solid rgba(241, 182, 107, .3);
-  border-radius: 9px;
-  background: rgba(70, 45, 12, .28);
-  color: #f1b66b;
-}
-
-.compat-notice > svg {
-  flex: 0 0 auto;
-  margin-top: 1px;
-}
-
-.compat-notice div {
-  display: grid;
-  gap: 4px;
-}
-
-.compat-notice strong {
-  color: #f6d9aa;
-  font-size: 13px;
-}
-
-.compat-notice p {
-  margin: 0;
-  color: #dcc7a4;
-  font-size: 12px;
-}
-
-.compat-notice small {
-  color: #a99572;
-  font-size: 10px;
-}
-
 .service-card.upcoming .service-logo {
   color: #8696a8;
 }

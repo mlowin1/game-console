@@ -15,6 +15,8 @@ const {
 async function launchGame(gameId, lifecycle = {}) {
   const db = getDatabase()
 
+  const id = lifecycle.sourceId ?? null
+  if (id !== null && !Number.isSafeInteger(id)) throw Error("Invalid edition")
   const source = db.prepare(`
     SELECT
       g.title,
@@ -30,11 +32,11 @@ async function launchGame(gameId, lifecycle = {}) {
       ON gs.game_id = g.id
     JOIN installations i
       ON i.game_source_id = gs.id
-    WHERE g.id = ? AND gs.owned = 1
+    WHERE g.id = ? AND gs.owned = 1 AND (? IS NULL OR gs.id = ?)
       AND i.install_state = 'installed'
     ORDER BY i.id
     LIMIT 1
-  `).get(gameId)
+  `).get(gameId, id, id)
 
   if (!source) {
     return {
@@ -47,14 +49,16 @@ async function launchGame(gameId, lifecycle = {}) {
     return { success: false, error: 'This game is already starting or running.' }
   }
 
-  const method = source.launch_method
+  const { launchTarget } = require('./services/windows-plan.cjs')
+  const method = launchTarget(source, 'linux').provider
+  const options = lifecycle.settings?.(source) ?? {}
   const providers = {
-    native: (events) => launchNative(source.launch_target, events),
-    epic: (events) => launchEpic(source.store_game_id, events, source.install_path),
+    native: (events) => launchNative(source.launch_target, events, options.args, options.prefix),
+    epic: (events) => launchEpic(source.store_game_id, events, source.install_path, options),
     ea: (events) => launchEa(source.launch_target, events),
-    gog: (events) => launchGog(source.store_game_id, events),
+    gog: (events) => launchGog(source.store_game_id, events, options),
     steam: async (events) => {
-      const result = await launchSteam(source.launch_target)
+      const result = await launchSteam(source.launch_target, undefined, options.args)
       if (result.success) {
         monitorSteamSession({ appId: source.store_game_id, ...events })
       }
@@ -74,7 +78,7 @@ async function launchGame(gameId, lifecycle = {}) {
       if (state !== 'launching') return
       updateSessionStatus(sessionId, 'running')
       state = 'running'
-      lifecycle.onStarted?.(source.title)
+      lifecycle.onStarted?.(source.title, options.control)
     },
     onExited() {
       if (state !== 'running') return

@@ -385,13 +385,14 @@ function isGameRunning(installPath, excludedPid, listProcesses = listProcessComm
   return listProcesses().some((entry) => entry.pid !== excludedPid && entry.line.includes(marker))
 }
 
-function buildLaunchCommand(game) {
+function buildLaunchCommand(game, options = {}) {
   const task = game.task
   if (!task) return { error: 'This GOG game has no launch information.' }
 
   const executable = path.join(game.installPath, task.path)
   if (!fs.existsSync(executable)) return { error: `Game executable not found: ${task.path}` }
   const args = task.args.match(/"[^"]*"|\S+/g)?.map((value) => value.replace(/^"|"$/g, '')) ?? []
+  if (options.args) args.push(...options.args)
   const cwd = task.workingDir ? path.join(game.installPath, task.workingDir) : path.dirname(executable)
 
   if (game.platform === 'linux') {
@@ -401,25 +402,34 @@ function buildLaunchCommand(game) {
 
   const prefix = getPrefixPath(game.id)
   fs.mkdirSync(path.join(prefix, 'pfx'), { recursive: true })
-  const windows = buildWindowsCommand(executable, args, prefix)
+  const windows = buildWindowsCommand(executable, args, prefix, options.runner)
   if (!windows) return { error: 'Install Steam Proton or Wine to run Windows GOG games.' }
   return { ...windows, cwd }
 }
 
-function launchGame(game, lifecycle = {}, { spawnProcess = spawn, pollInterval = 1000, startTimeout = 60000, listProcesses } = {}) {
-  const launch = buildLaunchCommand(game)
+function launchGame(game, lifecycle = {}, { spawnProcess = spawn, pollInterval = 1000, startTimeout = 60000, listProcesses, options } = {}) {
+  const launch = buildLaunchCommand(game, options)
   if (launch.error) {
     lifecycle.onFailed?.()
     return Promise.resolve({ success: false, error: launch.error })
   }
 
   return new Promise((resolve) => {
-    const child = spawnProcess(launch.command, launch.args, {
-      cwd: launch.cwd,
-      env: { ...process.env, ...launch.env },
-      detached: true,
-      stdio: 'ignore',
-    })
+    const restore = game.platform === 'linux' && String(game.id) === '1940274368'
+      ? require('../../services/game-display.cjs').applyKnytt(options?.knytt) : null
+    const cleanup = () => {
+      try { restore?.() } catch (error) { console.warn('Knytt display restore pending', error.message) }
+    }
+    let child
+    try {
+      child = spawnProcess(...require('../../services/performance.cjs').wrapLaunch(launch.command, launch.args, options?.prefix), {
+        cwd: launch.cwd,
+        env: { ...process.env, ...launch.env },
+        detached: true,
+        stdio: 'ignore',
+      })
+    } catch (error) { cleanup(); throw error }
+    if (restore) child.once('close', cleanup)
     const startedAt = Date.now()
     let started = false
     let settled = false

@@ -136,6 +136,8 @@ test('Steam starts the game silently without navigating to its library', async (
   }
   assert.equal((await launchSteam('steam://rungameid/606150', start)).success, true)
   assert.equal((await launchSteam('steam://run/42/', start)).success, true)
+  await launchSteam('steam://run/42', start, ['-windowed'])
+  assert.deepEqual(calls.pop(), ['steam', '-silent', '-applaunch', '42', '-windowed'])
   assert.equal((await launchSteam('invalid', start)).success, false)
   assert.deepEqual(calls, [['steam', '-silent', '-applaunch', '606150'], ['steam', '-silent', '-applaunch', '42']])
 })

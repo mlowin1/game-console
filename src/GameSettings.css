@@ -1,0 +1,44 @@
+.game-controls {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(12em,1fr));
+  gap: .75em;
+  margin: 1em 0;
+}
+.game-controls button {
+  display: grid;
+  gap: .35em;
+  font: inherit;
+  text-align: left;
+  padding: .7em 1em;
+  border: 1px solid #93b5ef55;
+  border-radius: .75em;
+  background: #172b49;
+  color: white;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+.game-controls button:is(:hover,:focus) { background: #16435a; border-color: #68e1f4 }
+.game-options code { color: #78edb2; overflow-wrap: anywhere }
+.game-options .compat-results:empty { display: none }
+.performance-options {
+  margin-top: 1em;
+  border-top: 1px solid #a2c6ff38;
+  padding-top: 1em;
+}
+.performance-options > small, .performance-options > code { display: block; margin-top: .35em }
+.performance-options [data-performance=preset] { background: #10394d; border-color: #5ac8e7 }
+.performance-options [data-performance=preset] strong { color: #91f0ff }
+.game-recovery .recovery-body { flex: 1 0 100%; padding: .75em 1em; background: #071429; border-radius: .8em }
+.game-recovery .repair-toggle[aria-expanded=true] { border-color: #62d8e1; color: #91f0ff }
+.game-recovery [aria-disabled=true] { opacity: .65 }
+.game-recovery p:empty { display: none }
+.game-recovery .recovery-confirm { color: #ffe0a9 }
+.save-body { flex: 1 0 100%; padding: 1em; border-radius: .8em; background: #071429 }
+.save-body p { display: flex; gap: .55em; align-items: center }
+.save-body p:empty { display: none }
+.save-body header { justify-content: space-between; margin-bottom: .3em }
+.save-body .save-history, .save-body .save-warning { padding: .85em 1em; margin: .8em 0; border-radius: .7em; background: #142c43 }
+.save-history > small { display: block; margin-top: .4em }
+.save-body .save-backup, .save-manager .save-toggle[aria-expanded=true] { color: #91f0ff; border-color: #62d8e1 }
+.save-body .save-accept { color: #ffe0a9 }
+.save-manager [aria-disabled=true] { opacity: .6 }

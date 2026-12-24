@@ -1,3 +1,4 @@
+const { describe } = require('../services/windows-plan.cjs')
 const { getDatabase } = require('./db.cjs')
 
 function getGames() {
@@ -5,7 +6,7 @@ function getGames() {
 
   const games = db.prepare(`
     SELECT
-      id,
+      g.id,
       title,
       description,
       COALESCE(
@@ -26,8 +27,24 @@ function getGames() {
         WHERE gs.game_id = g.id
           AND gs.status IN ('running', 'exited')
       ) AS last_played_at,
-      c.verdict AS compat_verdict,
-      c.reason AS compat_reason,
+      (
+        SELECT json_group_array(json_object('store', store, 'rating', rating,
+          'store_game_id',store_game_id,'install_state',install_state,'local_verdict',local_verdict,
+          'verdict',rating,'report_source',report_source,'reason',reason,'saved',saved,
+          'platforms',platforms,'platform_date',platform_date))
+        FROM (
+          SELECT s.store,s.store_game_id,i.install_state,c.local_verdict,c.source AS report_source,c.reason,
+            w.source_id AS saved,p.platforms,p.checked_at AS platform_date, COALESCE(c.local_verdict, c.verdict,
+            CASE WHEN legacy.verdict='blocked' THEN 'blocked' ELSE 'unknown' END) AS rating
+          FROM game_sources s
+          LEFT JOIN installations i ON i.game_source_id=s.id
+          LEFT JOIN source_compatibility c ON c.source_id=s.id
+          LEFT JOIN windows_shortlist w ON w.source_id=s.id
+          LEFT JOIN edition_platforms p ON p.source_id=s.id
+          WHERE s.game_id=g.id AND s.owned=1
+          ORDER BY CASE WHEN i.install_state='installed' THEN 0 ELSE 1 END, i.id, s.store, s.id
+        )
+      ) AS editions,
       CASE
         WHEN EXISTS (
           SELECT 1
@@ -42,12 +59,16 @@ function getGames() {
         ELSE 0
       END AS installed
     FROM games g
-    LEFT JOIN game_compatibility c ON c.game_id = g.id
+    LEFT JOIN game_compatibility legacy ON legacy.game_id=g.id
     WHERE EXISTS (SELECT 1 FROM game_sources s WHERE s.game_id = g.id AND s.owned = 1)
     ORDER BY g.title
   `).all()
 
-  return games
+  return games.map(({ editions, ...game }) => {
+    const sources = JSON.parse(editions)
+    return { ...game, windows: sources.map(describe).filter(Boolean), compat_verdict: sources[0]?.rating ?? 'unknown', compat_store: sources[0]?.store,
+      compat_by_store: Object.fromEntries(sources.map(item => [item.store, item.rating])) }
+  })
 }
 
 function getGameDetails(gameId) {
@@ -83,14 +104,23 @@ function getGameDetails(gameId) {
       i.install_state,
       i.install_path,
       i.launch_method,
-      i.launch_target
+      i.launch_target,
+      c.local_verdict, c.tested_at, c.checked_at,
+      w.source_id AS saved, p.platforms, p.checked_at AS platform_date,
+      COALESCE(c.verdict, CASE WHEN legacy.verdict='blocked' THEN 'blocked' ELSE 'unknown' END) AS verdict,
+      CASE WHEN c.verdict IS NULL AND legacy.verdict='blocked' THEN legacy.reason ELSE c.reason END AS reason,
+      CASE WHEN c.verdict IS NULL AND legacy.verdict='blocked' THEN 'Cached warning' ELSE c.source END AS report_source
     FROM game_sources gs
+    LEFT JOIN source_compatibility c ON c.source_id=gs.id
+    LEFT JOIN windows_shortlist w ON w.source_id=gs.id
+    LEFT JOIN edition_platforms p ON p.source_id=gs.id
+    LEFT JOIN game_compatibility legacy ON legacy.game_id=gs.game_id
     LEFT JOIN installations i
       ON i.game_source_id = gs.id
     WHERE gs.game_id = ? AND gs.owned = 1
     ORDER BY
       CASE WHEN i.install_state = 'installed' THEN 0 ELSE 1 END,
-      gs.store
+      i.id, gs.store, gs.id
   `).all(gameId)
 
   const playStats = db.prepare(`
@@ -116,16 +146,9 @@ function getGameDetails(gameId) {
     WHERE game_id = ? AND owned = 1
   `).get(gameId).minutes * 60
 
-  const compatibility = db.prepare(`
-    SELECT verdict, reason, source, reference_url
-    FROM game_compatibility
-    WHERE game_id = ?
-  `).get(gameId) ?? null
-
   return {
     ...game,
-    sources,
-    compatibility,
+    sources: sources.map(row => ({ ...row, windows: describe(row) })),
     session_count: playStats.session_count,
     last_played_at: playStats.last_played_at,
     total_play_seconds: Math.max(

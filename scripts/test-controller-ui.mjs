@@ -15,6 +15,11 @@ const html = readFileSync('dist/index.html', 'utf8').replace('<head>', '<head><s
 const server = createServer((req, res) => {
   const url = req.url
   if (url === '/') return res.end(html)
+  if (url === '/panel') return res.end(html.replace('/audit.js', '/panel.js'))
+  if (url === '/panel.js') {
+    res.setHeader('Content-Type', 'text/javascript')
+    return res.end(readFileSync('tests/overlay-ui.js'))
+  }
   const file = url === '/audit.js' ? 'tests/controller-ui.js'
     : /^\/assets\/[a-zA-Z0-9_.-]+$/.test(url) ? 'dist' + url : null
   if (!file) return res.writeHead(404).end()
@@ -23,11 +28,11 @@ const server = createServer((req, res) => {
 })
 try {
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve))
-  for (const size of ['1280,720', '1920,1080']) {
+  for (const size of ['1280,720', '1920,1080', '504,698']) {
     const { stdout } = await promisify(execFile)(chrome, [
       '--headless', '--disable-gpu', '--disable-background-networking', '--no-first-run',
       '--user-data-dir=' + profile, '--window-size=' + size, '--virtual-time-budget=30000',
-      '--dump-dom', 'http://127.0.0.1:' + server.address().port + '/',
+      '--dump-dom', 'http://127.0.0.1:' + server.address().port + (size === '504,698' ? '/panel' : '/'),
     ], { timeout: 45000, maxBuffer: 4 * 1024 * 1024 })
     const result = stdout.match(/<title>(.*?)<\/title>/)?.[1]
     if (!result?.startsWith('PASS')) throw new Error(size + ' ' + result)

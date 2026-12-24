@@ -143,4 +143,4 @@ function createUpdateQueue({ moving = () => false, steam, check, openEa, db = ge
   return { settings, cycleSetting, snapshot, request, tick, busy: () => Boolean(current),
     updatingGame: id => current?.item.id === id }
 }
-module.exports = { createUpdateQueue }
+module.exports = { createUpdateQueue, eaRunning }

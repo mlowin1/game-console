@@ -69,3 +69,28 @@ test('preview restores launcher and overlay IPC accepts only focused audio write
   assert.equal(state.focus, 1)
   await assert.rejects(action(event, 'read'))
 })
+
+test('panel metrics require the overlay frame and preview cannot control a HUD', async () => {
+  const { state, action, preview } = setup()
+  preview()
+  const sender = state.win.webContents
+  const event = { sender, senderFrame: sender.mainFrame }
+  await assert.rejects(action({ ...event, senderFrame: {} }, 'metrics'))
+  state.win.emit('ready-to-show')
+  await assert.rejects(action(event,'hud'))
+  assert.equal((await action(event,'metrics')).cpu,null)
+  assert.deepEqual(state.calls,[])
+})
+
+test('monitor calculates CPU deltas and reports absent readings without invented values', async () => {
+  const { createMonitor, toggleHud } = require('../electron/services/monitor.cjs')
+  const stats = ['cpu  10 0 10 80 0 0 0 0 1 1', 'cpu  20 0 20 155 5 0 0 0 3 2', '']
+  const sample = createMonitor({
+    readFile: async file => file === '/proc/stat' ? stats.shift() : 'MemTotal: 8388608 kB\nMemAvailable: 3145728 kB',
+    hardware: async () => ({ gpu: null, gpuTemp: null, cpuTemp: 44 }),
+  })
+  assert.equal((await sample()).cpu, null)
+  assert.deepEqual(await sample(), {cpu:20, cpuTemp:44, gpu:null, gpuTemp:null, ram:{used:5,total:8}})
+  assert.equal((await sample()).cpu,null)
+  assert.equal(await toggleHud('/tmp/other'),false)
+})

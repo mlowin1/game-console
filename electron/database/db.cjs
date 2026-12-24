@@ -115,6 +115,40 @@ function initializeDatabase() {
       value TEXT NOT NULL
     );
 
+    CREATE TABLE IF NOT EXISTS game_monitor (
+      source_id INTEGER PRIMARY KEY REFERENCES game_sources(id) ON DELETE CASCADE,
+      mode TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS game_performance (
+      source_id INTEGER PRIMARY KEY REFERENCES game_sources(id) ON DELETE CASCADE,
+      method TEXT NOT NULL, preset TEXT NOT NULL, cap TEXT NOT NULL, scale TEXT NOT NULL, filter TEXT
+    );
+
+    CREATE TABLE IF NOT EXISTS game_settings (
+      source_id INTEGER PRIMARY KEY REFERENCES game_sources(id) ON DELETE CASCADE,
+      method TEXT NOT NULL,
+      runner TEXT NOT NULL,
+      engine TEXT NOT NULL,
+      resolution TEXT NOT NULL,
+      display TEXT NOT NULL,
+      graphics TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS windows_shortlist (
+      source_id INTEGER PRIMARY KEY REFERENCES game_sources(id) ON DELETE CASCADE
+    );
+
+    CREATE TABLE IF NOT EXISTS edition_platforms (
+      source_id INTEGER PRIMARY KEY REFERENCES game_sources(id) ON DELETE CASCADE,
+      platforms TEXT NOT NULL, checked_at TEXT NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS source_compatibility (
+      source_id INTEGER PRIMARY KEY REFERENCES game_sources(id) ON DELETE CASCADE,
+      verdict TEXT, reason TEXT, source TEXT, checked_at TEXT,
+      local_verdict TEXT, tested_at TEXT
+    );
+
     CREATE TABLE IF NOT EXISTS game_compatibility (
       game_id INTEGER PRIMARY KEY,
       verdict TEXT NOT NULL,

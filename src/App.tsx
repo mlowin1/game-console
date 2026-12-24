@@ -1,3 +1,7 @@
+import { PlanFilters, PlanLabel, planMatch, type PlanFilter } from './WindowsPlan'
+import { GameSettings } from './GameSettings'
+import { CompatibilityFilters, CompatibilityReport, RatingBadge, ratingFor, ratings, type RatingFilter } from './Compatibility'
+import Runners from './Runners'
 import SoftwareUpdates from './SoftwareUpdates'
 import ControllerKeyboard from './ControllerKeyboard'
 import { controlsIn, focusControl, moveFocus } from './navigation'
@@ -362,6 +366,8 @@ function App() {
     setEditing(false)
     setLibrarySearch('')
     setLibraryFilter('all')
+    setCompatFilter('all')
+    setPlanFilter(null)
     setSortBy('recent')
     setHomeId(null)
     setFocusId(null)
@@ -375,6 +381,8 @@ function App() {
     navigateTo('settings')
     pendingFocus.current = '.settings-tab.active'
   }
+  const [planFilter, setPlanFilter] = useState<PlanFilter | null>(null)
+  const [compatFilter, setCompatFilter] = useState<RatingFilter>('all')
   const [libraryFilter, setLibraryFilter] =
     useState<LibraryFilter>('all')
 
@@ -839,6 +847,11 @@ function App() {
         if (!cancelled) {
           setGames(items)
           setLibraryUnavailable(false)
+          const id = selectedGameRef.current?.id
+          if (id !== undefined) {
+            const details = await window.launcher.getGameDetails(id)
+            if (!cancelled && details) setSelectedGame(current => current?.id === id ? details : current)
+          }
         }
       } catch {
         if (!cancelled) setLibraryUnavailable(true)
@@ -1142,7 +1155,7 @@ function App() {
       pendingFocus.current = '[data-entry="profile"]'
     } else if (value !== undefined) {
       setLibrarySearch(value)
-      setLibraryFilter('all')
+      if (activeView !== 'library') { setLibraryFilter('all'); setCompatFilter('all'); setPlanFilter(null) }
       navigateTo('library')
       pendingFocus.current = '.library-all-section .hub-game-card, .library-all-section .empty-state button'
     } else pendingFocus.current = '[data-entry="search"]'
@@ -1430,7 +1443,7 @@ function App() {
    * Launch game.
    */
   async function handlePlay(
-    gameId: number
+    gameId: number, sourceId?: number, defaultsOnce = false
   ) {
     if (launchInFlight.current || runtimeStatus !== 'stopped') return
     launchInFlight.current = true
@@ -1439,7 +1452,7 @@ function App() {
     setRuntimeStatus('launching')
     setActionState('launching')
     try {
-      const result = await window.launcher.launchGame(gameId)
+      const result = await window.launcher.launchGame(gameId, sourceId, defaultsOnce)
       if (!result.success) throw new Error(result.error || 'The game could not be launched.')
       pendingSession.current = result.sessionId ?? null
     } catch (error) {
@@ -1616,7 +1629,7 @@ function App() {
     [...lastPlayedGames, ...installedGames, ...games].map(game => [game.id, game])
   ).values()).slice(0, 16)
   const spotlight = continueGames.find(game => game.id === homeId) ?? continueGames[0]
-  const filteredGames = games
+  const matchingGames = games
     .filter((game) => {
       if (libraryFilter === 'favorites' && !favorites.includes(game.id)) return false
       if (libraryFilter === 'installed' && !game.installed) return false
@@ -1627,6 +1640,9 @@ function App() {
       if (libraryFilter === 'gog' && !hasStore(game, 'gog')) return false
       return game.title.toLowerCase().includes(librarySearch.trim().toLowerCase())
     })
+  const filteredGames = matchingGames
+    .filter(game => planFilter ? planMatch(game, libraryFilter, planFilter)
+      : compatFilter === 'all' || ratingFor(game, libraryFilter) === compatFilter)
     .sort((left, right) => {
       if (sortBy === 'title') return left.title.localeCompare(right.title)
       if (sortBy === 'installed') return right.installed - left.installed || left.title.localeCompare(right.title)
@@ -1646,6 +1662,7 @@ function App() {
   function renderTopbar() {
     const preview = activeView === 'library'
       ? filteredGames.find(game => game.id === focusId) ?? filteredGames[0] : null
+    const previewPlan = preview && planFilter ? planMatch(preview, libraryFilter, planFilter) : undefined
     return (
       <>
         {idlePower.warning}
@@ -1676,13 +1693,16 @@ function App() {
         <header className="hub-topbar">
           <Brand />
         <nav className="hub-nav" aria-label="Main navigation">
-          {navigationItems.map((item) => {
+          {navigationItems.map((item, index) => {
             const Icon = item.icon
             return (
               <button
                 key={item.id}
                 className={activeView === item.id ? 'hub-nav-item active' : 'hub-nav-item'}
                 data-controller-focus
+                data-nav={item.id}
+                data-pad-left={index > 0 ? '[data-nav="' + navigationItems[index - 1].id + '"]' : undefined}
+                data-pad-right={index + 1 < navigationItems.length ? '[data-nav="' + navigationItems[index + 1].id + '"]' : undefined}
                 data-pad-down={activeView !== item.id ? undefined : selectedGame ? '.details-actions button:enabled'
                   : item.id === 'home' ? '.featured-actions button' : item.id === 'library' ? '.filter-tab.active'
                   : item.id === 'store' ? '.store-feature button' : item.id === 'settings' ? '.settings-tab.active'
@@ -1751,7 +1771,7 @@ function App() {
           </div>
         </header>
         <footer className="orbit-hints">
-          {preview && !selectedGame && <strong>{preview.title} · {preview.installed ? 'Installed' : 'Not installed'} · {preview.stores.split(',').filter(Boolean).map(storeLabel).join(' / ')}</strong>}
+          {preview && !selectedGame && <strong>{preview.title} · {ratings[ratingFor(preview, previewPlan?.target.store ?? libraryFilter)].label} · {(previewPlan?.installed ?? preview.installed) ? 'Installed' : 'Not installed'} · {(previewPlan?.target.store ?? preview.stores).split(',').filter(Boolean).map(storeLabel).join(' / ')}</strong>}
           <span>Options  Quick settings</span><span>L1 / R1  Tabs</span><span>✕  Select</span><span>◯  Back</span>
         </footer>
       </>
@@ -1942,9 +1962,7 @@ function App() {
             }
             onClick={() => {
               if (installedSource) {
-                handlePlay(
-                  selectedGame.id
-                )
+                handlePlay(selectedGame.id, installedSource.source_id)
               } else if (queued) {
                 navigateTo('downloads')
               } else if (failedTask) {
@@ -2013,23 +2031,25 @@ function App() {
         {recovery && !isInstalling && !isUninstalling && (
           <div className="recovery-card" role="alert">
             <TriangleAlert size={18} /><span>{recovery.message}</span>
+            {installedSource && window.launcher.platform === 'linux' && runtimeStatus === 'stopped' &&
+              <button className="download-action" onClick={() => {
+                setManaging(true)
+                requestAnimationFrame(() => document.querySelector<HTMLButtonElement>('.repair-toggle')?.focus())
+              }}>Recovery options</button>}
             {recovery.services && <button className="download-action" onClick={openServices}>Services</button>}
             {failedTask && <button className="download-action" onClick={() => navigateTo('downloads')}>Downloads</button>}
           </div>
         )}
 
-        {selectedGame.compatibility?.verdict === 'blocked' && (
-          <div className="compat-notice" role="note">
-            <TriangleAlert size={20} />
-            <div>
-              <strong>May not run on Linux</strong>
-              <p>{selectedGame.compatibility.reason}</p>
-              <small>
-                Community data from {selectedGame.compatibility.source === 'protondb' ? 'ProtonDB' : 'Are We Anti-Cheat Yet'}. You can still try to install it.
-              </small>
-            </div>
-          </div>
-        )}
+        {managing && window.launcher.platform === 'linux' && runtimeStatus === 'stopped' &&
+          selectedGame.sources.filter(source => source.install_state === 'installed').map((source, _, editions) =>
+            <GameSettings key={source.source_id} source={source} store={storeLabel(source.store)}
+              retry={!isActionBusy ? () => void handlePlay(selectedGame.id, source.source_id, true) : undefined}
+              play={editions.length > 1 && !isActionBusy && !isUninstalling
+                ? () => void handlePlay(selectedGame.id, source.source_id) : undefined} />)}
+
+        {selectedGame.sources.map(source => <CompatibilityReport key={source.source_id}
+          source={source} store={storeLabel(source.store)} />)}
 
                 <dl className="game-stats">
                   <div><dt>Last played</dt><dd>{formatLastPlayed(selectedGame.last_played_at)}</dd></div>
@@ -2348,6 +2368,10 @@ function App() {
   }
 
   function renderGameCard(game: Game, compact = false, section = 'grid') {
+    const plan = activeView === 'library' && planFilter ? planMatch(game, libraryFilter, planFilter) : undefined
+    const stores = plan?.target.store ?? game.stores
+    const installed = plan?.installed ?? game.installed
+    const rating = ratingFor(game, plan?.target.store ?? (activeView === 'library' ? libraryFilter : 'all'))
     const hasUpdate = gameUpdates.some(update => update.id === game.id)
     return (
       <button
@@ -2360,35 +2384,27 @@ function App() {
         onFocus={() => activeView === 'home' ? setHomeId(game.id) : setFocusId(game.id)}
         onPointerEnter={() => activeView === 'home' ? setHomeId(game.id) : setFocusId(game.id)}
         onClick={() => openGame(game.id)}
-        aria-label={`Open ${game.title}${hasUpdate ? ', update pending' : ''}`}
+        aria-label={`Open ${game.title}, ${ratings[rating].label}${hasUpdate ? ', update pending' : ''}`}
       >
         <span className="hub-game-art">
           <Cover game={game} />
-          <span className="game-platform-badges" aria-label={`Available on ${game.stores}`}>
-            {game.stores.split(',').filter(Boolean).map((store) => (
+          <span className="game-platform-badges" aria-label={`Available on ${stores}`}>
+            {stores.split(',').filter(Boolean).map((store) => (
               <span className={`game-platform-badge ${store}`} key={store} title={storeLabel(store)}>
                 <PlatformLogo store={store as StoreId} />
               </span>
             ))}
           </span>
-          {game.compat_verdict === 'blocked' && (
-            <span
-              className="game-compat-badge"
-              title={game.compat_reason ?? 'May not run on Linux'}
-              role="img"
-              aria-label={`May not run on Linux. ${game.compat_reason ?? ''}`}
-            >
-              <TriangleAlert size={14} />
-            </span>
-          )}
+          <RatingBadge rating={rating} compact />
+          {plan && planFilter && <PlanLabel plan={plan} filter={planFilter} />}
           {hasUpdate && <span className="patch-badge">Update</span>}
-          <span className={game.installed ? 'game-state installed' : 'game-state'}>
-            {game.installed ? <CircleCheck size={14} /> : <ArrowDownToLine size={14} />}
+          <span className={installed ? 'game-state installed' : 'game-state'}>
+            {installed ? <CircleCheck size={14} /> : <ArrowDownToLine size={14} />}
           </span>
         </span>
         <span className="hub-game-title">{game.title}</span>
         <span className="hub-game-subtitle">
-          {game.stores.split(',').filter(Boolean).map((store) => store === 'epic' ? 'Epic' : storeLabel(store)).join(' · ') || 'Library'}
+          {stores.split(',').filter(Boolean).map((store) => store === 'epic' ? 'Epic' : storeLabel(store)).join(' · ') || 'Library'}
         </span>
       </button>
     )
@@ -2492,13 +2508,15 @@ function App() {
     return (
       <div className="library-toolbar">
         <div className="filter-tabs" role="group" aria-label="Filter games">
-          {filters.map((filter) => (
+          {filters.map((filter, index) => (
             <button
               key={filter.id}
               className={libraryFilter === filter.id ? 'filter-tab active' : 'filter-tab'}
               data-controller-focus
-              data-pad-up={librarySearch ? '.all-games-heading button' : '.hub-nav-item.active'}
-              data-pad-right={filter === filters.at(-1) ? '.sort-button' : undefined}
+              data-pad-up='.compat-filters [aria-pressed=true]'
+              data-library-filter={filter.id}
+              data-pad-left={index ? '[data-library-filter="' + filters[index - 1].id + '"]' : undefined}
+              data-pad-right={index + 1 < filters.length ? '[data-library-filter="' + filters[index + 1].id + '"]' : '.sort-button'}
               data-pad-down=".library-all-section .hub-game-card"
               aria-pressed={libraryFilter === filter.id}
               onClick={() => setLibraryFilter(filter.id)}
@@ -2524,9 +2542,16 @@ function App() {
     return (
       <section className="hub-section library-all-section">
         <div className="section-heading all-games-heading">
-          <h2>Game library <span className="section-total">{filteredGames.length}</span></h2>
+          <h2>{planFilter ? 'Windows plan' : 'Game library'} <span className="section-total">{filteredGames.length}</span></h2>
+          <button className="windows-toggle" data-pad-right=".all-games-heading .text-action" aria-pressed={!!planFilter} data-controller-focus
+            data-pad-down=".compat-filters [aria-pressed=true]" data-pad-up=".hub-nav-item.active"
+            onClick={() => setPlanFilter(planFilter ? null : 'candidates')}>
+            <Monitor size={18} />{planFilter ? 'Back to library' : 'Windows plan'}
+          </button>
           {librarySearch && <button className="text-action" data-controller-focus onClick={() => setLibrarySearch('')}>Clear search</button>}
         </div>
+        {planFilter ? <PlanFilters value={planFilter} games={matchingGames} store={libraryFilter} choose={setPlanFilter} />
+          : <CompatibilityFilters value={compatFilter} games={matchingGames} store={libraryFilter} choose={setCompatFilter} />}
         {renderLibraryToolbar()}
         {loadingDetails && <p className="loading-inline">Loading game details…</p>}
         {filteredGames.length > 0 ? (
@@ -2537,8 +2562,10 @@ function App() {
           <div className="empty-state">
             <Search size={24} />
             <h3>No games match this view</h3>
-            <p>Try another filter or search term.</p>
-            <button className="quiet-action" data-controller-focus onClick={() => { setLibraryFilter('all'); setLibrarySearch('') }}>Show all games</button>
+            <p>{planFilter === 'saved' ? 'Open a game and select Add to plan under its Linux report.'
+              : planFilter === 'builds' ? 'Steam platform details may still be loading. Try another filter.'
+              : 'Try another filter or search term.'}</p>
+            <button className="quiet-action" data-controller-focus onClick={() => { setLibraryFilter('all'); setLibrarySearch(''); setCompatFilter('all'); setPlanFilter(null) }}>Show all games</button>
           </div>
         )}
       </section>
@@ -3228,6 +3255,7 @@ function App() {
           {settingsTab === 'game' && (
             <div className="settings-panel">
               <div className="setting-row"><span className="setting-icon"><SlidersHorizontal size={18} /></span><div><strong>Default library order</strong><p>Choose how the library is organized.</p></div><div className="segmented-control"><button data-controller-focus data-pad-up=".all-games-heading button, [data-entry=search]" className={sortBy === 'recent' ? 'selected' : ''} onClick={() => setSortBy('recent')}>Recent</button><button data-controller-focus data-pad-up=".all-games-heading button, [data-entry=search]" className={sortBy === 'title' ? 'selected' : ''} onClick={() => setSortBy('title')}>Title</button></div></div>
+              {window.launcher.platform === 'linux' && <Runners />}
             </div>
           )}
           {settingsTab === 'system' && (
@@ -3386,7 +3414,7 @@ function App() {
             <section className="orbit-hero">
               <div className="orbit-eyebrow">{spotlight.stores.split(',').filter(Boolean).map(storeLabel).join('  ·  ')}</div>
               <h1>{spotlight.title}</h1>
-              <p>{spotlight.installed ? 'Installed' : 'In your library'}
+              <p>{ratings[ratingFor(spotlight)].label} · {spotlight.installed ? 'Installed' : 'In your library'}
                 {spotlight.last_played_at && '  ·  Last played ' + formatLastPlayed(spotlight.last_played_at)}</p>
               <div className="featured-actions">
                 <button className="primary-action" data-origin="hero-action" data-controller-focus

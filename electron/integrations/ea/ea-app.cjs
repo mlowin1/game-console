@@ -2,7 +2,7 @@ const { execFile, spawn } = require('node:child_process')
 const fs = require('node:fs')
 const os = require('node:os')
 const path = require('node:path')
-const { findExecutable, findProton, getSteamRoot } = require('../windows-runtime.cjs')
+const { wineFor, findProton, getSteamRoot } = require('../windows-runtime.cjs')
 
 const INSTALLER_URL = 'https://origin-a.akamaihd.net/EA-Desktop-Client-Download/installer-releases/EAappInstaller.exe'
 const INSTALLER_HOST = 'origin-a.akamaihd.net'
@@ -49,12 +49,16 @@ function wineEnvironment() {
 // Maps a `wine <args>` command line onto the runtime in use.
 function runtimeCommand(args) {
   const proton = findProton()
-  if (!proton) return { command: args[0], args: args.slice(1) }
+  if (!proton) {
+    const wine = wineFor('ea')
+    if (!wine) throw Error('EA runtime unavailable. Refresh Proton & Wine in Game settings.')
+    return { command: wine, args: args.slice(1) }
+  }
   return { command: proton, args: ['run', ...args.slice(1)] }
 }
 
 function hasRuntime() {
-  return Boolean(findProton() || findExecutable('wine'))
+  return Boolean(findProton() || wineFor('ea'))
 }
 
 function findEaAppExecutable(prefix = getPrefixPath()) {

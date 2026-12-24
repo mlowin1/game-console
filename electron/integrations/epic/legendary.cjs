@@ -35,25 +35,6 @@ function getCommand() {
     : 'legendary'
 }
 
-function getWine64Command() {
-  if (process.env.EPIC_WINE_BINARY) {
-    return process.env.EPIC_WINE_BINARY
-  }
-
-  for (const directory of (process.env.PATH || '').split(path.delimiter)) {
-    if (!directory) continue
-
-    const candidate = path.join(directory, 'wine64')
-
-    try {
-      fs.accessSync(candidate, fs.constants.X_OK)
-      return candidate
-    } catch {}
-  }
-
-  return null
-}
-
 function sanitizeOutput(output) {
   return String(output || '')
     .replace(/(-AUTH_PASSWORD=)\S+/gi, '$1[redacted]')
@@ -186,6 +167,7 @@ function normalizeGame(entry) {
       entry.install_path ||
       entry.installPath ||
       null,
+    executable: entry.executable || null,
     launchTarget: String(appId),
   }
 }
@@ -488,7 +470,7 @@ async function getConnectionStatus() {
   }
 }
 
-function launchGame(appId, lifecycle = {}, installPath = null) {
+function launchGame(appId, lifecycle = {}, installPath = null, options = {}) {
   if (!appId) {
     return Promise.resolve({
       success: false,
@@ -511,12 +493,17 @@ function launchGame(appId, lifecycle = {}, installPath = null) {
       'launch',
       String(appId),
     ]
-    const wine64Command = getWine64Command()
+    const wine64Command = require('../windows-runtime.cjs').wineFor('epic', options.runner)
 
     if (wine64Command) {
       launchArgs.push('--wine', wine64Command)
     }
 
+    if (options.prefix?.length) {
+      const quote = word => "'" + word.replaceAll("'", "'\\''") + "'"
+      launchArgs.push('--wrapper', options.prefix.map(quote).join(' '))
+    }
+    if (options.args) launchArgs.push(...options.args)
     const env = require('./launch-env.cjs').epicLaunchEnv(appId)
     const child = spawn(
       getCommand(),
@@ -655,6 +642,7 @@ async function relocate(appId, destination) {
 }
 
 module.exports = {
+  getCommand,
   relocate,
   getVersionPairs,
   getConnectionStatus,

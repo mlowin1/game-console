@@ -1,6 +1,35 @@
 export {}
 
 declare global {
+  type SaveAction = 'read' | 'backup' | 'restore'
+  type SaveBackup = { id: string; created: number; count: number; bytes: number; safety: boolean }
+  type SaveStatus = { label?: string; count?: number; latest?: number; bytes?: number
+    cloud: string; backups: SaveBackup[]; message?: string }
+  type RecoveryAction = 'diagnose' | 'verify' | 'repair' | 'reset' | 'status'
+  type RecoveryReport = { message: string; working?: boolean; repairable?: boolean }
+  type GameField = 'runner' | 'engine' | 'resolution' | 'display' | 'graphics'
+  type PerformanceField = 'preset' | 'cap' | 'scale' | 'filter' | 'monitor'
+  type GameChange = { field: GameField | PerformanceField; value: string } | null
+  type GameOptions = {
+    displayInfo: string
+    knytt: boolean
+    automatic: string | null
+    performance: {
+      values: Record<PerformanceField, string>
+      choices: Partial<Record<PerformanceField, string[]>>
+      notes: string[]
+      steam: string
+    }
+    values: Record<GameField, string>
+    choices: Partial<Record<GameField, string[]>>
+    tools: { current?: string; available: { id: string; name: string; origin: string }[] } | null
+    args: string[]
+  }
+  type RunnerStore = 'gog' | 'ea' | 'epic'
+  type RunnerStatus = {
+    tools: { id: string; kind: 'wine' | 'proton'; name: string; origin: string; build: string; file: string }[]
+    choices: { store: RunnerStore; active?: string; recommended?: string; saved: string; available: string[]; busy: boolean }[]
+  }
   type SoftwareStatus = {
     current: string; pending: string; automatic: boolean; failed: boolean; busy: boolean; session: boolean
   }
@@ -72,7 +101,18 @@ declare global {
     | 'failed'
     | 'cancelled'
 
+  type LocalVerdict = 'verified' | 'setup' | 'blocked' | 'windows'
+  type Compatibility = LocalVerdict | 'playable' | 'unknown'
+  interface WindowsEdition {
+    target: { environment: 'windows'; store: string; appId: string; client: string; provider: null }
+    category: 'required' | 'restricted' | 'review' | null
+    saved: boolean
+    installed: boolean
+    platforms: string | null
+    checked: string | null
+  }
   interface Game {
+    windows?: WindowsEdition[]
     id: number
     title: string
     description: string | null
@@ -80,12 +120,20 @@ declare global {
     hero_image: string | null
     stores: string
     last_played_at: string | null
-    compat_verdict: 'ok' | 'blocked' | 'unknown' | null
-    compat_reason: string | null
+    compat_verdict: Compatibility
+    compat_by_store: Record<string, Compatibility>
+    compat_store: string
     installed: number
   }
 
   interface GameSource {
+    windows?: WindowsEdition | null
+    local_verdict: LocalVerdict | null
+    tested_at: string | null
+    checked_at: string | null
+    verdict: Compatibility
+    reason: string | null
+    report_source: string | null
     source_id: number
     store: string
     store_game_id: string
@@ -106,12 +154,6 @@ declare global {
     session_count: number
     last_played_at: string | null
     total_play_seconds: number
-    compatibility: {
-      verdict: 'ok' | 'blocked' | 'unknown'
-      reason: string | null
-      source: string | null
-      reference_url: string | null
-    } | null
   }
 
   interface GameInstallStatus {
@@ -291,6 +333,7 @@ declare global {
 
   interface Window {
     launcher: {
+      runners: (action: 'read' | 'set', store?: RunnerStore, id?: string) => Promise<RunnerStatus>
       previewGameOverlay: () => Promise<void>
       softwareUpdate: (action: 'read' | 'automatic' | 'install', value?: boolean | string) => Promise<SoftwareStatus | null>
       startup: (enabled?: boolean) => Promise<boolean | null>
@@ -317,6 +360,8 @@ declare global {
       getGames: () =>
         Promise<Game[]>
 
+      saveWindowsPlan: (id: number, saved: boolean) => Promise<void>
+      setCompatibility: (sourceId: number, verdict: LocalVerdict | null) => Promise<void>
       getGameDetails: (
         gameId: number
       ) =>
@@ -348,8 +393,11 @@ declare global {
       checkRemoval: (gameId: number, sourceId: number) =>
         Promise<{ removed?: boolean; unavailable?: boolean; error?: string }>
 
+      gameSettings: (sourceId: number, change?: GameChange) => Promise<GameOptions>
+      gameSaves: (id: number, action: SaveAction, backup?: string) => Promise<SaveStatus>
+      recoverGame: (id: number, action: RecoveryAction) => Promise<RecoveryReport | null>
       launchGame: (
-        gameId: number
+        gameId: number, sourceId?: number, defaultsOnce?: boolean
       ) =>
         Promise<LauncherActionResult>
 

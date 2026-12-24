@@ -171,7 +171,9 @@ let lastControllerInput = Date.now()
 const activeGames = new Set()
 
 function refreshCompatibilityInBackground() {
-  refreshCompatibility()
+  refreshCompatibility({ onProgress: () => {
+    if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('library:changed')
+  } })
     .then((result) => {
       if (result.checked === 0) return
 
@@ -478,9 +480,12 @@ app.whenReady().then(async () => {
     const libraryDb = require('./database/db.cjs').getDatabase()
     const inUse = libraryDb.prepare(`SELECT 1 FROM game_sessions WHERE status IN ('running','launching')
       UNION ALL SELECT 1 FROM installations WHERE install_state IN ('installing','downloading') LIMIT 1`)
+    let recovery
+    let saves
+    const checking = () => Boolean(recovery?.busy() || saves?.busy())
     const libraries = require('./services/libraries.cjs').createLibraries(libraryDb,
       require('./integrations/epic/legendary.cjs'), require('./integrations/gog/gog.cjs'),
-      () => Boolean(activeGames.size || queue.busy() || inUse.get()))
+      () => Boolean(checking() || activeGames.size || queue.busy() || inUse.get()))
     const steamStorage = require('./services/native-storage.cjs')
     steamStorage.reconcile(libraryDb)
     ipcMain.handle('games:storage', async () => {
@@ -490,7 +495,7 @@ app.whenReady().then(async () => {
         ({ ...game, needsVerification: repairs.has(game.sourceId) })) }
     })
     ipcMain.handle('steam:verify-files', (_event, sourceId) => {
-      if (!Number.isSafeInteger(sourceId) || libraries.moving() || activeGames.size || queue.busy() || inUse.get()) {
+      if (!Number.isSafeInteger(sourceId) || checking() || libraries.moving() || activeGames.size || queue.busy() || inUse.get()) {
         return { success: false, error: 'Wait for running games and downloads to finish.' }
       }
       return autoMouse.open(() => steamStorage.verify(libraryDb, sourceId))
@@ -504,13 +509,65 @@ app.whenReady().then(async () => {
       return result
     })
     const powerBusy = () => {
-      if (activeGames.size || libraries.moving() || queue.busy() || installs.busy() || inUse.get()) return true
+      if (checking() || activeGames.size || libraries.moving() || queue.busy() || installs.busy() || inUse.get()) return true
       const steam = updates.snapshot()
       return [...steam.updates, steam.steamworks].some(item => ['Updating', 'Requested'].includes(item?.state))
     }
     const { detectVMware, createPowerPolicy } = require('./services/power-policy.cjs')
     const vmware = process.platform === 'linux' && await detectVMware()
+    let gameSettings
     if (vmware) console.info('VMware detected. FinalForm manual and automatic sleep disabled.')
+    if (process.platform === 'linux') {
+      // External store handoffs can remain pending until the user finishes in
+      // that client. They must only lock the corresponding runtime settings.
+      const usingRunner = libraryDb.prepare(`SELECT 1 FROM game_sessions WHERE status IN ('running','launching')
+        UNION ALL SELECT 1 FROM installations i JOIN game_sources s ON s.id=i.game_source_id
+        WHERE s.store=? AND i.install_state IN ('installing','downloading') LIMIT 1`)
+      const runners = require('./services/runners.cjs').createRunners({
+        db: libraryDb,
+        busy: store => checking() || activeGames.size || libraries.moving() || installs.busy() || queue.busy() || usingRunner.get(store),
+        eaBusy: () => eaApp.getEaAppStatus().installing || require('./services/update-queue.cjs').eaRunning(),
+      })
+      require('./integrations/windows-runtime.cjs').useRunners(runners)
+      gameSettings = require('./services/game-settings.cjs').createGameSettings({
+        db: libraryDb, runners,
+        device: require('./services/performance.cjs').detectPerformance(require('electron').screen),
+        busy: id => checking() || activeGames.has(id) || libraries.moving() || queue.updatingGame(id) ||
+          libraryDb.prepare("SELECT 1 FROM game_sessions WHERE game_id=? AND status IN ('launching','running')").get(id),
+        gogWindows: id => require('./integrations/gog/gog.cjs').scanInstalledGames()
+          .some(game => game.id === String(id) && game.platform === 'windows'),
+      })
+      recovery = require('./services/game-recovery.cjs').createRecovery({
+        db: libraryDb, busy: powerBusy, settings: gameSettings,
+        steam: id => autoMouse.open(() => require('./installers/steam.cjs').verifySteamGame(id)),
+        ea: () => autoMouse.open(() => eaApp.openEaApp('origin2://library/open')),
+        gogGame: row => require('./integrations/gog/gog.cjs').scanInstalledGames()
+          .find(game => game.id === row.store_game_id && game.installPath === row.install_path),
+      })
+      saves = require('./services/game-saves.cjs').createSaves({
+        db: libraryDb, archive: path.join(app.getPath('userData'), 'save-backups'), busy: powerBusy,
+      })
+      ipcMain.handle('games:saves', (event, id, action, backup) => {
+        if (event.senderFrame !== mainWindow?.webContents.mainFrame ||
+            (action !== 'read' && !focused())) throw Error('Launcher focus required')
+        return saves.request(id, action, backup)
+      })
+      ipcMain.handle('games:recovery', (event, id, action) => {
+        if (event.senderFrame !== mainWindow?.webContents.mainFrame ||
+            (action !== 'status' && !focused())) throw Error('Launcher focus required')
+        return recovery.request(id, action)
+      })
+      ipcMain.handle('games:settings', (event, id, change) => {
+        if (event.senderFrame !== mainWindow?.webContents.mainFrame ||
+            (change !== undefined && !focused())) throw Error('Launcher focus required')
+        return gameSettings.request(id, change)
+      })
+      ipcMain.handle('system:runners', (event, action, store, id) => {
+        if (event.senderFrame !== mainWindow?.webContents.mainFrame ||
+            (action !== 'read' && !focused())) throw Error('Launcher focus required')
+        return runners.request(action, store, id)
+      })
+    }
     const quick = require('./services/quick-settings.cjs').createQuickSettings({ busy: powerBusy, vmware })
     gameOverlay = require('./services/game-overlay.cjs').createGameOverlay({
       BrowserWindow, ipcMain, screen: require('electron').screen, globalShortcut: require('electron').globalShortcut,
@@ -598,6 +655,18 @@ app.whenReady().then(async () => {
       } catch { return [] }
     })
 
+    ipcMain.handle('games:windows-plan', (event, sourceId, saved) => {
+      if (event.senderFrame !== mainWindow?.webContents.mainFrame || !focused()) throw Error('Launcher focus required')
+      require('./services/windows-plan.cjs').setSaved(libraryDb, sourceId, saved)
+      mainWindow.webContents.send('library:changed')
+    })
+
+    ipcMain.handle('games:compatibility', (event, sourceId, verdict) => {
+      if (event.senderFrame !== mainWindow?.webContents.mainFrame || !focused()) throw Error('Launcher focus required')
+      require('./services/compatibility-service.cjs').setLocalCompatibility(sourceId, verdict)
+      mainWindow.webContents.send('library:changed')
+    })
+
     ipcMain.handle('games:getDetails', (_event, gameId) => {
       if (!Number.isInteger(gameId)) {
         throw new Error('Invalid game ID')
@@ -674,17 +743,19 @@ app.whenReady().then(async () => {
       }
     )
 
-    ipcMain.handle('games:launch', (_event, gameId) => {
+    ipcMain.handle('games:launch', (_event, gameId, sourceId, defaultsOnce) => {
       if (!Number.isInteger(gameId)) {
         throw new Error('Invalid game ID')
       }
 
+      if (checking()) return { success: false, error: saves?.busy() ? 'Save operation in progress' : 'File check in progress' }
       if (libraries.moving()) return { success: false, error: 'Game move in progress' }
       if (queue.updatingGame(gameId)) return { success: false, error: 'Game update in progress' }
       return launchGame(gameId, {
-        onStarted: title => {
+        sourceId, settings: defaultsOnce === true ? undefined : gameSettings?.launch,
+        onStarted: (title, control) => {
           activeGames.add(gameId)
-          gameOverlay.start(gameId, title)
+          gameOverlay.start(gameId, title, control)
           resetControllerInput()
           // Weston kiosk stacks clients itself. Withdrawing the launcher while
           // Wine replaces its splash window can leave the output without focus.
@@ -728,6 +799,7 @@ app.whenReady().then(async () => {
           )
         }
 
+        if (checking()) return { success: false, error: saves?.busy() ? 'Save operation in progress' : 'File check in progress' }
         if (libraries.moving()) return { success: false, error: 'Game move in progress' }
         return autoMouse.open(() => installGame(gameId, sourceId), isHandoff)
       }
@@ -737,6 +809,7 @@ app.whenReady().then(async () => {
       if (!Number.isInteger(gameId) || (sourceId !== undefined && !Number.isInteger(sourceId))) {
         throw new Error('Invalid game or source')
       }
+      if (checking()) return { success: false, error: saves?.busy() ? 'Save operation in progress' : 'File check in progress' }
       if (libraries.moving()) return { success: false, error: 'Game move in progress' }
       if (queue.updatingGame(gameId)) return { success: false, error: 'Game update in progress' }
       return autoMouse.open(() => uninstallGame(gameId, sourceId), isHandoff)
@@ -766,10 +839,10 @@ app.whenReady().then(async () => {
 
     const updates = require('./services/steam-updates.cjs').createSteamUpdates()
     const queue = require('./services/update-queue.cjs').createUpdateQueue({
-      moving: libraries.moving, steam: updates,
+      moving: () => checking() || libraries.moving(), steam: updates,
       check: require('./services/store-updates.cjs').createStoreChecks(),
       openEa: () => autoMouse.open(() => eaApp.openEaApp('origin2://library/open')),
-      idle: () => Boolean(!inUse.get() && !libraries.moving() && mainWindow?.isFocused() && !activeGames.size),
+      idle: () => Boolean(!checking() && !inUse.get() && !libraries.moving() && mainWindow?.isFocused() && !activeGames.size),
       canOpenEa: () => Date.now() - lastControllerInput >= 30000 &&
         require('electron').powerMonitor.getSystemIdleTime() >= 30,
       notify: () => {
@@ -779,7 +852,7 @@ app.whenReady().then(async () => {
     const installs = require('./services/install-queue.cjs').createInstallQueue({
       db: libraryDb,
       start: (gameId, sourceId) => autoMouse.open(() => installGame(gameId, sourceId), isHandoff),
-      blocked: () => libraries.moving() || queue.busy() || activeGames.size > 0 || !mainWindow?.isFocused() ||
+      blocked: () => checking() || libraries.moving() || queue.busy() || activeGames.size > 0 || !mainWindow?.isFocused() ||
         updates.snapshot().updates.some(item => ['Updating', 'Requested'].includes(item.state)),
     })
     const { powerMonitor, powerSaveBlocker } = require('electron')
@@ -854,7 +927,7 @@ app.whenReady().then(async () => {
       const snapshot = updates.snapshot()
       return { ...snapshot, updates: patchRates(snapshot.updates) }
     })
-    ipcMain.handle('steam:update-game', (_event, id) => (libraries.moving() || queue.busy()) ? { success: false, reason: 'busy' } : updates.request(id))
+    ipcMain.handle('steam:update-game', (_event, id) => (checking() || libraries.moving() || queue.busy()) ? { success: false, reason: 'busy' } : updates.request(id))
     ipcMain.handle('updates:set-auto', (_event, value) => {
       const enabled = updates.setEnabled(value)
       if (enabled) void checkUpdates()

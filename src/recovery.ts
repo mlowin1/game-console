@@ -21,6 +21,9 @@ export function recoveryFor(error: unknown, operation: Operation): Recovery {
   if (/EA launch timeout/i.test(text)) {
     return { message: 'EA didn’t start the game. Open the EA app in Services to check for updates, sign-in or pending prompts, then retry.', services: true }
   }
+  if (/Save operation in progress/i.test(text)) return { message: 'Wait for the save operation to finish and try again.' }
+  if (/File check in progress/i.test(text)) return { message: 'Wait for file verification to finish, then try again.' }
+  if (/Knytt configuration|Knytt once/i.test(text)) return { message: 'Start Knytt with defaults once to create its display settings.' }
   if (/Game update in progress/i.test(text)) return { message: 'Wait for the update to finish and try again.' }
   if (/ENOSPC|disk (?:is )?full|no space left|insufficient (?:disk )?space|not enough (?:free |disk )?space|disk quota exceeded/i.test(text)) {
     return { message: 'Storage is full. Free space on the game drive, then try again.' }

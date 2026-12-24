@@ -1,0 +1,16 @@
+.runners { padding: 1.5vh 0; color: #e9f4ff; font-size: clamp(13px,1vw,22px) }
+.runners header,.runner-row,.runner-picker,.runner-picker button { display:flex; align-items:center; gap:.65em }
+.runners h3 { margin: 0 auto 0 0; font-size: 1.25em }
+.runner-list { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(220px,100%),1fr)); gap:.8em; margin:1em 0 }
+.runner-list > div { display:grid; padding:.9em 1em; border:1px solid #94d0fc35; background:linear-gradient(125deg,#193244,#14203b); border-radius:.85em; gap:.3em; overflow-wrap:anywhere }
+.runner-list span,.runner-active { color:#87e4ff; font-size:.9em }
+.runner-active { margin-left:.8em }
+.runner-list small,.runners p { color:#afc4dc; font-size:.93em; margin:.3em 0; line-height:1.4 }
+.runner-row { justify-content:space-between; padding:1em 0; border-top:1px solid #99c3ea26; flex-wrap:wrap }
+.runner-picker { flex-wrap:wrap; gap:.5em }
+.runner-picker button { border:1px solid #94bcdf47; border-radius:.65em; background:#15273e; color:#cfe6fc; font-size:.95em; padding:.65em .85em; cursor:pointer; overflow-wrap:anywhere }
+.runner-picker button[aria-pressed=true] { background:#194960; border-color:#76e9fa; color:white }
+.runner-picker button:hover { background:#215073 }
+.runner-picker button[aria-disabled=true] { opacity:.65 }
+.runner-picker small { color:#90ebbf; font-size:.85em }
+.runners .runner-warning { color:#ffd68c }

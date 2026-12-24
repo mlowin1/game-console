@@ -43,10 +43,47 @@ let verificationRequested
 let sourceRequested
 const games = Array.from({ length: 16 }, (_, i) => ({
   id: i + 1, title: i === 0 ? 'Quest' : 'Example ' + i,
+  windows: [{ target: { environment: 'windows', store: i % 2 ? 'steam' : 'epic', client: 'Example store' },
+    category: i === 3 ? 'restricted' : null, platforms: i === 1 ? 'windows' : null,
+    saved: false, installed: Boolean(i % 2) }],
+  compat_verdict: i === 1 ? 'playable' : 'unknown',
   installed: i % 2, stores: i % 2 ? 'steam' : 'epic',
 }))
+let profileChoice = 'Default'
+let backups = []
+let monitorChoice = 'Off'
+let engineChoice = "Default"
 let automatic = true
+const selections = { gog: 'auto', ea: 'auto', epic: 'auto' }
 window.launcher = new Proxy({
+  platform: 'linux',
+  gameSaves: async (id, action) => {
+    if (action === 'backup') backups.push({id:'a', count:1, bytes:1024, created:Date.now()})
+    if (action === 'restore') throw Error('unexpected restore')
+    return { label:'Local saves', cloud:'Status unknown', count:1, bytes:1024, backups:[...backups] }
+  },
+  recoverGame: async (id, action) => action === 'status' ? null : { message: 'Checked edition ' + id },
+  gameSettings: async (id, change) => {
+    if (id === 2 && change?.field === 'monitor') monitorChoice = change.value
+    else if (id === 2 && change?.field === 'preset') profileChoice = change.value
+    else if (id === 2 && change !== undefined) engineChoice = change?.value ?? 'Default'
+    const engine = id === 2 ? engineChoice : 'Default'
+    return { performance: { choices: { preset: ['Default','Economy'], cap: ['Off','30'], scale: ['Off','67%'], filter: ['FSR','NIS'], monitor: ['Off','Frames','Detailed'] },
+        values: { monitor: id === 2 ? monitorChoice : 'Off', preset: id === 2 ? profileChoice : 'Default', cap: 'Off', scale: 'Off', filter: 'FSR' },
+        notes: ['Game fullscreen'], steam: id === 2 && profileChoice !== 'Default' ? 'mangohud %command%' : '' },
+      values: { engine, resolution: 'Default', graphics: 'Default', display: 'Default' },
+      choices: { engine: ['Default','Unity'], ...(engine === 'Unity' && {
+        resolution: ['Default','1280x720'], display: ['Default','Windowed'], graphics: ['Default','Vulkan'] }) }, args: [] }
+  },
+  runners: async (action, store, id) => {
+    if (action === 'set') selections[store] = id
+    const tools = [{id:'p',kind:'proton',name:'Proton - Experimental',origin:'Steam',build:'11.0'},
+      {id:'w',kind:'wine',name:'System Wine',origin:'Linux',build:'10.0'}]
+    return { tools, choices: Object.keys(selections).map(key => ({
+      store: key, saved: selections[key], active: key === 'epic' ? 'w' : 'p', recommended: key === 'epic' ? 'w' : 'p',
+      available: key === 'epic' ? ['w'] : key === 'ea' ? ['p'] : ['p','w']
+    })) }
+  },
   softwareUpdate: async (action, value) => {
     if (action === 'automatic') automatic = value
     return { current: 'current', pending: 'new', automatic, busy: false, session: false }
@@ -98,9 +135,18 @@ window.launcher = new Proxy({
   },
   getGames: async () => games.map(game => ({ ...game })),
   getScreenshots: async () => [],
+  saveWindowsPlan: async (id, saved) => {
+    games[id-1].windows[0].saved = saved
+    await refresh()
+  },
+  setCompatibility: async (id, verdict) => {
+    games[id - 1].local_verdict = verdict
+    games[id - 1].compat_verdict = verdict ?? 'playable'
+    await refresh()
+  },
   getGameDetails: async id => {
     const game = games[id - 1]
-    return { ...game, sources: [{ source_id: id, owned: 1, store: game.stores,
+    return { ...game, sources: [{ source_id: id, windows: game.windows[0], owned: 1, store: game.stores, local_verdict: game.local_verdict, verdict: id === 2 ? 'playable' : 'unknown',
       install_state: game.installed ? 'installed' : 'not_installed' }, ...(id === 2 ? [{ source_id: 202, store: 'gog', owned: 1, install_state: 'installed' }] : [])] }
   },
   getGameRuntimeStatus: async () => ({ status: 'stopped', sessionId: null }),
@@ -305,6 +351,33 @@ window.addEventListener('load', async () => {
     assert(document.querySelectorAll('.hub-nav-item').length === 7, 'Seven tabs')
     await send('nextTab')
     assert(document.querySelector('.library-all-section'), 'R1 opens Library')
+    await pick('.windows-toggle')
+    assert(document.querySelectorAll('.hub-game-card').length === 1, 'Windows candidates')
+    await pick('[data-plan=builds]')
+    await pick('[data-origin=grid-2]')
+    await pick('[data-windows-source="2"]')
+    assert(active().getAttribute('aria-pressed') === 'true', 'Save Windows plan')
+    await send('back')
+    await pick('[data-plan=saved]')
+    assert(document.querySelectorAll('.hub-game-card').length === 1, 'Windows shortlist')
+    await pick('[data-origin=grid-2]')
+    await pick('[data-windows-source="2"]')
+    assert(active().getAttribute('aria-pressed') === 'false', 'Remove from shortlist')
+    await send('back')
+    await pick('.windows-toggle')
+    await pick('[data-compat=blocked]')
+    assert(document.querySelector('.empty-state'), 'Empty compatibility filter')
+    await pick('.empty-state button')
+    await pick('[data-compat=playable]')
+    assert(document.querySelectorAll('.hub-game-card').length === 1, 'Filter by Linux rating')
+    await pick('[data-origin=grid-2]')
+    await pick('[data-result=verified]')
+    assert(active().getAttribute('aria-pressed') === 'true', 'Local verification')
+    await send('select')
+    await pause(40)
+    assert(active().getAttribute('aria-pressed') === 'false', 'Clear local verification')
+    await send('back')
+    await pick('[data-compat=all]')
     await send('previousTab')
     const normalWidth = document.querySelector('.game-rail button').offsetWidth
     await reach('.hub-nav-item', 'Home')
@@ -380,6 +453,30 @@ window.addEventListener('load', async () => {
     await send('back')
     await pick('[data-origin="grid-2"]')
     await pick('.manage-game')
+    await pick('[data-edition="2"] [data-game-option=engine]')
+    assert(engineChoice === 'Unity' && document.querySelectorAll('[data-game-option=resolution]').length === 1, 'Game options')
+    await pick('[data-edition="2"] .save-toggle')
+    await pick('[data-edition="2"] .save-backup')
+    assert(backups.length === 1, 'Backup created')
+    await pick('[data-edition="2"] .save-restore')
+    assert(active().matches('.save-cancel'), 'Restore defaults to cancel')
+    await send('select')
+    await pick('[data-edition="2"] .save-toggle')
+    await pick('[data-edition="2"] .repair-toggle')
+    await pick('[data-edition="2"] .diagnose-game')
+    assert(document.querySelector('[data-edition="2"] .game-recovery').textContent.includes('Checked edition 2'), 'Launch diagnostics')
+    await pick('[data-edition="2"] .verify-game')
+    assert(active().matches('.recovery-cancel'), 'Steam verification defaults to cancel')
+    await send('select')
+    await pick('[data-edition="2"] .repair-toggle')
+    await pick('[data-edition="2"] [data-performance=preset]')
+    await pick('[data-edition="2"] [data-performance=monitor]')
+    assert(monitorChoice === 'Frames', 'Enable frame monitoring')
+    assert(profileChoice === 'Economy' && engineChoice === 'Unity', 'Performance preset')
+    await pick('[data-edition="2"] .performance-reset')
+    assert(profileChoice === 'Default' && engineChoice === 'Unity', 'Independent reset')
+    await pick('[data-edition="2"] .game-reset')
+    assert(engineChoice === 'Default', 'Game settings reset')
     await pick('.change-artwork-button')
     await pick('.artwork-card')
     assert(covers === 1 && active().matches('.change-artwork-button'), 'Artwork selection')
@@ -404,6 +501,19 @@ window.addEventListener('load', async () => {
     for (const tab of ['Connected services', 'Controller', 'Interface', 'Downloads', 'Storage', 'Game settings', 'System']) {
       await pick('.settings-tab', tab)
       assert(active().getAttribute('aria-selected') === 'true', tab)
+      if (tab === 'Game settings') {
+        await pick('.runners header button')
+        await pick('[data-runner=gog]', 'System Wine')
+        assert(selections.gog === 'auto', 'Runner change needs confirmation')
+        await send('left')
+        await pick('[data-runner=gog]', 'System Wine')
+        assert(selections.gog === 'auto', 'Leaving cancels the pending change')
+        await send('select')
+        assert(selections.gog === 'w' && selections.ea === 'auto', 'Save only GOG')
+        await pick('[data-runner=gog]', 'Automatic')
+        await send('select')
+        assert(selections.gog === 'auto', 'Restore automatic runner')
+      }
       if (tab === 'System') {
         await pick('[aria-label="Automatic FinalForm updates"]')
         assert(!automatic, 'Disable automatic updates')

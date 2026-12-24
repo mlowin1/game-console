@@ -1,20 +1,20 @@
 .game-panel {
   min-height: 100vh;
-  padding: clamp(18px, 5vw, 32px);
+  padding: 18px;
   background: radial-gradient(ellipse at top right, #153757, transparent 65%), #09152c;
   color: #f1f8ff;
   font: 16px/1.35 Arial, sans-serif;
   display: flex;
   flex-direction: column;
   justify-content: center;
-  gap: 12px;
+  gap: 10px;
   border: 1px solid #345275;
 }
 .game-panel :is(header, button, p) { display: flex; align-items: center; gap: 10px }
 .game-panel header { font-weight: 800; font-size: 13px; letter-spacing: .12em; color: #48e3e4 }
 .game-panel header span { flex: 1 }
 .game-panel :is(time, small) { color: #d8e9ff; letter-spacing: 0; font-weight: 500; font-size: 14px }
-.game-panel section { margin: 12px 0 }
+.game-panel section { margin: 2px 0 }
 .game-panel h1 { margin: 0; font-size: 27px; letter-spacing: -.04em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
 .game-panel :is(p, footer) { font-size: 14px; color: #b7cee7; margin: 6px 0 0 }
 .game-panel button { font: inherit; font-weight: 600; cursor: pointer; background: #172e4e; color: inherit;
@@ -28,8 +28,19 @@
 .game-panel meter::-webkit-meter-bar { background: #48648b; border: none }
 .game-panel meter::-webkit-meter-optimum-value { background: #47e5dd }
 .game-panel footer { font-size: 13px; text-align: center; margin-top: 12px }
-@media (max-height: 490px) {
-  .game-panel { gap: 7px; padding: 10px }
-  .game-panel section { margin: 2px 0 }
+.sensor-grid { display: grid; grid-template-columns: repeat(3,1fr); gap: 6px }
+.sensor-grid > div {
+  display: grid; gap: 3px; padding: 10px; border: 1px solid #78cbf62b;
+  background: #07152999; border-radius: 10px; color: #93bbdf;
+  font-size: 12px; font-weight: 700; font-variant-numeric: tabular-nums;
+}
+.sensor-grid strong { font-size: 19px; color: #69ebe2; white-space: nowrap }
+.sensor-grid small { font-size: 12px }
+.monitor-key { margin-top: 5px; font-size: 12px; color: #b1c7e8 }
+.system-monitor button { margin-top: 9px }
+@media (max-height: 650px) {
+  .game-panel { gap: 6px; padding: 10px }
   .game-panel button { padding: 9px; min-height: 40px }
+  .game-panel footer { margin-top: 2px }
+  .sensor-grid > div { padding: 6px }
 }

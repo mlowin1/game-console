@@ -1,10 +1,12 @@
 const path = require('node:path')
+const { createMonitor, toggleHud } = require('./monitor.cjs')
 const accelerator = 'Control+Shift+F10'
 
 function createGameOverlay({ BrowserWindow, screen, globalShortcut, ipcMain, quick, reset, deployment, launcher }) {
   const games = new Map()
   let panel = null
   let registered = false
+  let sample
   const active = () => Array.from(games.values()).at(-1)
 
   function close() {
@@ -17,7 +19,8 @@ function createGameOverlay({ BrowserWindow, screen, globalShortcut, ipcMain, qui
     const display = screen.getDisplayMatching(launcher().getBounds())
     const { x, y, width, height } = display.bounds
     const w = Math.min(width, Math.max(384, Math.min(504, Math.round(width * .31))))
-    const h = Math.min(height, 562)
+    const h = Math.min(height, 698)
+    sample = createMonitor()
     reset()
     const win = panel = new BrowserWindow({
       title: 'FinalForm · Game overlay', show: false, frame: false, resizable: false,
@@ -56,11 +59,13 @@ function createGameOverlay({ BrowserWindow, screen, globalShortcut, ipcMain, qui
   ipcMain.handle('overlay:action', async (event, action, value) => {
     if (!panel || event.sender !== panel.webContents || event.senderFrame !== panel.webContents.mainFrame)
       throw Error('Overlay required')
+    if (action === 'metrics') return sample()
+    if (action === 'hud' && panel.isFocused() && active()?.control) return toggleHud(active().control)
     if (action === 'close') return close()
     if (action !== 'read' && (!panel.isFocused() || !['volume', 'mute', 'micMute', 'output'].includes(action)))
       throw Error('Invalid overlay action')
     const game = active()
-    return { game, audio: await quick.audio(action, value) }
+    return { game: game && { title: game.title, started: game.started, monitor: Boolean(game.control) }, audio: await quick.audio(action, value) }
   })
 
   function stop() {
@@ -70,8 +75,8 @@ function createGameOverlay({ BrowserWindow, screen, globalShortcut, ipcMain, qui
     registered = false
   }
   return {
-    start(id, title) {
-      games.set(id, { title, started: Date.now() })
+    start(id, title, control) {
+      games.set(id, { title, control, started: Date.now() })
       close()
       if (!registered) {
         try { registered = globalShortcut.register(accelerator, () => { if (active()) toggle() }) }

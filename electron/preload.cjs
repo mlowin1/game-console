@@ -8,6 +8,7 @@ contextBridge.exposeInMainWorld('launcher', {
   setDefaultLibrary: id => ipcRenderer.invoke('games:default-library', id),
   verifySteamFiles: sourceId => ipcRenderer.invoke('steam:verify-files', sourceId),
   moveGame: (sourceId, id) => ipcRenderer.invoke('games:move', sourceId, id),
+  runners: (action, store, id) => ipcRenderer.invoke('system:runners', action, store, id),
   previewGameOverlay: () => ipcRenderer.invoke('overlay:preview'),
   softwareUpdate: (action, value) => ipcRenderer.invoke('system:software-update', action, value),
   startup: enabled => ipcRenderer.invoke('system:startup', enabled),
@@ -34,6 +35,8 @@ contextBridge.exposeInMainWorld('launcher', {
   },
 
   getScreenshots: gameId => ipcRenderer.invoke('games:screenshots', gameId),
+  saveWindowsPlan: (id, saved) => ipcRenderer.invoke('games:windows-plan', id, saved),
+  setCompatibility: (sourceId, verdict) => ipcRenderer.invoke('games:compatibility', sourceId, verdict),
   getGameDetails: (gameId) =>
     ipcRenderer.invoke('games:getDetails', gameId),
 
@@ -93,8 +96,11 @@ contextBridge.exposeInMainWorld('launcher', {
   uninstallGame: (gameId, sourceId) => ipcRenderer.invoke('games:uninstall', gameId, sourceId),
   checkRemoval: (gameId, sourceId) => ipcRenderer.invoke('games:check-removal', gameId, sourceId),
 
-  launchGame: (gameId) =>
-    ipcRenderer.invoke('games:launch', gameId),
+  gameSettings: (id, change) => ipcRenderer.invoke('games:settings', id, change),
+  gameSaves: (id, action, backup) => ipcRenderer.invoke('games:saves', id, action, backup),
+  recoverGame: (id, action) => ipcRenderer.invoke('games:recovery', id, action),
+  launchGame: (gameId, sourceId, defaultsOnce) =>
+    ipcRenderer.invoke('games:launch', gameId, sourceId, defaultsOnce),
 
   hideWindow: () =>
     ipcRenderer.invoke('launcher:hide'),

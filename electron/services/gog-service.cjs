@@ -181,10 +181,10 @@ function removeGogGame(gameId) {
   return gog.uninstallGame(installed.installPath)
 }
 
-function launchGog(gameId, lifecycle) {
+function launchGog(gameId, lifecycle, options) {
   const installed = gog.scanInstalledGames().find((game) => game.id === String(gameId))
   if (!installed) return Promise.resolve({ success: false, error: 'This GOG game is not installed.' })
-  return gog.launchGame(installed, lifecycle)
+  return gog.launchGame(installed, lifecycle, { options })
 }
 
 module.exports = {

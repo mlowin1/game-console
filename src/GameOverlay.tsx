@@ -1,16 +1,61 @@
 import { useEffect, useEffectEvent, useRef, useState } from 'react'
-import { AudioLines, Clock3, Gamepad2, Mic, MicOff, Play, Volume2, VolumeX, Wifi, WifiOff } from 'lucide-react'
+import { Activity, AudioLines, Clock3, Gamepad2, Mic, MicOff, Play, Volume2, VolumeX, Wifi, WifiOff } from 'lucide-react'
 import './GameOverlay.css'
 
-type Snapshot = { game?: { title: string; started: number }; audio: AudioStatus }
+type Snapshot = { game?: { title: string; started: number; monitor: boolean }; audio: AudioStatus }
+type Metrics = { cpu: number | null; gpu: number | null; cpuTemp: number | null; gpuTemp: number | null
+  ram: { used: number; total: number } | null }
 type Action = 'read' | 'volume' | 'mute' | 'micMute' | 'output' | 'close'
 declare global {
   interface Window {
     gamePanel: {
-      action: (action: Action, value?: number | string) => Promise<Snapshot>
+      action(action: Action, value?: number | string): Promise<Snapshot>
+      action(action: 'metrics'): Promise<Metrics>
+      action(action: 'hud'): Promise<boolean>
       listen: (callback: (command: string) => void) => () => void
     }
   }
+}
+
+function SystemMonitor({ enabled }: { enabled: boolean }) {
+  const [metrics, setMetrics] = useState<Metrics>()
+  const [status, setStatus] = useState('')
+  const sending = useRef(false)
+  useEffect(() => {
+    let live = true
+    let timer: ReturnType<typeof setTimeout>
+    async function sample() {
+      try {
+        const value = await window.gamePanel.action('metrics')
+        if (live) setMetrics(value)
+      } catch { if (live) setMetrics(undefined) }
+      if (live) timer = setTimeout(sample, 1000)
+    }
+    void sample()
+    return () => { live = false; clearTimeout(timer) }
+  }, [])
+  async function toggle() {
+    if (sending.current) return
+    sending.current = true
+    try {
+      const sent = await window.gamePanel.action('hud')
+      setStatus(sent ? 'Toggle sent' : 'HUD unavailable')
+    } catch { setStatus('HUD unavailable') }
+    finally { sending.current = false }
+  }
+  const ram = metrics?.ram
+  const sensor = (n?: number | null, unit = '%') => n == null ? '—' : Math.round(n) + unit
+  return <div className="system-monitor">
+    <div className="sensor-grid">
+      <div>CPU<strong>{sensor(metrics?.cpu)}</strong><small>{sensor(metrics?.cpuTemp, ' °C')}</small></div>
+      <div>GPU<strong>{sensor(metrics?.gpu)}</strong><small>{sensor(metrics?.gpuTemp, ' °C')}</small></div>
+      <div>RAM<strong>{ram ? ram.used.toFixed(1) + ' GiB' : '—'}</strong>
+        <small>{ram ? 'of ' + ram.total.toFixed(1) + ' GiB' : '—'}</small></div>
+    </div>
+    <div className="monitor-key">System usage · — reading unavailable</div>
+    {enabled ? <button onClick={toggle}><Activity /> Toggle FPS <b role="status">{status || 'Frame time'}</b></button>
+      : <div className="monitor-key">FPS and frame time · Manage game → Performance</div>}
+  </div>
 }
 
 export default function GameOverlay() {
@@ -90,6 +135,7 @@ export default function GameOverlay() {
         elapsed % 60 + ' min played' : 'Preview uses your system audio settings'}</p>
     </section>
     <button autoFocus onClick={close}><Play size={19} />{data?.game ? 'Return to game' : 'Close preview'}</button>
+    <SystemMonitor enabled={Boolean(data?.game?.monitor)} />
     <button data-control="volume" disabled={volume == null} onClick={() => change('mute')}>
       {audio?.muted ? <VolumeX /> : <Volume2 />} Volume
       <meter min="0" max="100" value={volume ?? 0} />

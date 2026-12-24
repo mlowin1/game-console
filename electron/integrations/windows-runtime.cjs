@@ -14,57 +14,50 @@ function findExecutable(command) {
   return null
 }
 
+// The Electron main process supplies the persisted choices. Standalone store
+// tools can still resolve Automatic without opening a launcher database.
+let manager
+function useRunners(value) { manager = value }
+
+function runner(store, override) {
+  if (manager) return manager.resolve(store, override)
+  return require('../services/runners.cjs').discover().defaults[store]
+}
+
 function getSteamRoot() {
-  return path.join(os.homedir(), '.local', 'share', 'Steam')
+  return runner('ea')?.steamRoot ?? path.join(os.homedir(), '.local', 'share', 'Steam')
 }
 
-// Steam's Proton is preferred over stock Wine because it ships the extra
-// components many Windows launchers and games need.
 function findProton() {
-  if (process.env.FINALFORM_EA_PROTON) return process.env.FINALFORM_EA_PROTON
-  const roots = [
-    path.join(getSteamRoot(), 'steamapps', 'common'),
-    path.join(os.homedir(), '.steam', 'steam', 'steamapps', 'common'),
-  ]
-  for (const root of roots) {
-    let names = []
-    try { names = fs.readdirSync(root) } catch { continue }
-    const name = names.find((entry) => entry === 'Proton - Experimental') ||
-      names.filter((entry) => /^Proton /.test(entry)).sort().pop()
-    if (name && fs.existsSync(path.join(root, name, 'proton'))) return path.join(root, name, 'proton')
-  }
-  return null
+  const tool = runner('ea')
+  return tool?.kind === 'proton' ? tool.file : null
 }
 
-// Builds the command line for running a Windows executable with a dedicated prefix.
-function buildWindowsCommand(executable, args, compatDataPath) {
-  const proton = findProton()
-  if (proton) {
+function wineFor(store, override) {
+  const tool = runner(store, override)
+  if (tool?.kind !== 'wine') return null
+  return store === 'epic' && !manager ? tool.wine64 || tool.file : tool.file
+}
+
+// Native GOG games bypass this path entirely.
+function buildWindowsCommand(executable, args, compatDataPath, override) {
+  const tool = runner('gog', override)
+  if (!tool) return null
+  if (tool.kind === 'proton') {
     return {
-      command: proton,
+      command: tool.file,
       args: ['run', executable, ...args],
       env: {
         STEAM_COMPAT_DATA_PATH: compatDataPath,
-        STEAM_COMPAT_CLIENT_INSTALL_PATH: getSteamRoot(),
+        STEAM_COMPAT_CLIENT_INSTALL_PATH: tool.steamRoot,
       },
     }
   }
-
-  const wine = findExecutable('wine')
-  if (wine) {
-    return {
-      command: wine,
-      args: [executable, ...args],
-      env: { WINEPREFIX: path.join(compatDataPath, 'pfx'), WINEDEBUG: process.env.WINEDEBUG || '-all' },
-    }
+  return {
+    command: tool.file,
+    args: [executable, ...args],
+    env: { WINEPREFIX: path.join(compatDataPath, 'pfx'), WINEDEBUG: process.env.WINEDEBUG || '-all' },
   }
-
-  return null
 }
 
-module.exports = {
-  buildWindowsCommand,
-  findExecutable,
-  findProton,
-  getSteamRoot,
-}
+module.exports = { buildWindowsCommand, findExecutable, findProton, getSteamRoot, wineFor, useRunners }
